@@ -104,6 +104,11 @@ class Book(Record):
     heading_font_size: float = 16
     title_font_size: float = 22
     line_spacing_pt: float = 14.5
+    paragraph_alignment: str = "justify"
+    paragraph_space_after_pt: float = 0
+    show_page_numbers: bool = True
+    show_running_headers: bool = True
+    page_number_position: str = "outside"
     contributors: list[Contributor] = field(default_factory=list)
     chapters: list[Chapter] = field(default_factory=list)
     created_at: str = ""

@@ -6,6 +6,10 @@
 - Added book typography controls for body and heading fonts, title and heading sizes, body size and line spacing.
 - Added an option to start each chapter on a right-hand page by inserting blank pages when needed.
 - Made Word and ODT chapters use the selected book page size, margins and typography; fitted PDF chapters to the same page size and printable area.
+- Resized oversized inline and floating Word images and text boxes while preserving their aspect ratio, and kept page-anchored objects within the selected page margins.
+- Added left, centre, right and justified body alignment, plus paragraph spacing controls, for both books and journals.
+- Added chapter page references in the book contents, Roman-numbered front matter, Arabic chapter pagination, and alternating book-title/chapter running heads.
+- Added book settings to toggle page numbers and running heads and to choose outside-corner or centred page numbers; ensured journal Contents pages receive a footer number.
 - Unified front matter and chapter page sizes so exported books no longer mix A4 chapters with A5 front matter.
 
 ## 0.6.0

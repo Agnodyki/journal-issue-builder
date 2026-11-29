@@ -132,8 +132,14 @@ class LayoutScreen(QWidget):
         self.enforce_typography = QCheckBox("Apply issue fonts and sizes to all imported Word articles")
         self.enforce_typography.setChecked(True)
         typography_form.addRow(self.enforce_typography)
+        self.paragraph_alignment = combo([("left", "Left"), ("center", "Centre"),
+                                          ("right", "Right"), ("justify", "Justified (both sides)")], "justify")
+        self.paragraph_space_after = spin(0, 0, 48, 0.5, 1, " pt", click_only=True)
+        typography_form.addRow("Body paragraph alignment", self.paragraph_alignment)
+        typography_form.addRow("Space after paragraphs", self.paragraph_space_after)
         typography_form.addRow(note("Latin text uses Body font and Body text size. Select each additional script, "
-                                    "then choose its font and body size. Bilingual articles can map both scripts."))
+                                    "then choose its font and body size. Bilingual articles can map both scripts. "
+                                    "Alignment and paragraph spacing apply to article body text."))
 
         self.preview = QTextEdit()
         self.preview.setReadOnly(True)
@@ -256,7 +262,7 @@ class LayoutScreen(QWidget):
 
         for widget in (
             self.page_size, self.print_arrangement, self.font_profile, self.body_font, self.heading_font, self.indic_font,
-            self.header_on, self.citation, self.roman, self.blank_text,
+            self.paragraph_alignment, self.header_on, self.citation, self.roman, self.blank_text,
         ):
             try:
                 widget.currentIndexChanged.connect(self._mark_dirty)
@@ -264,7 +270,7 @@ class LayoutScreen(QWidget):
             except AttributeError:
                 widget.toggled.connect(self._mark_dirty)
                 widget.toggled.connect(self.update_page_preview)
-        for widget in [self.body_size, *self.sizes.values(), *self.margins.values()]:
+        for widget in [self.body_size, self.paragraph_space_after, *self.sizes.values(), *self.margins.values()]:
             widget.valueChanged.connect(self._mark_dirty)
             widget.valueChanged.connect(self.update_page_preview)
         self.first_arabic.valueChanged.connect(self._mark_dirty)
@@ -280,7 +286,9 @@ class LayoutScreen(QWidget):
 
         for widget in (self.page_size, self.body_font, self.heading_font, self.indic_font):
             widget.currentIndexChanged.connect(self.update_preview)
+        self.paragraph_alignment.currentIndexChanged.connect(self.update_preview)
         self.body_size.valueChanged.connect(self.update_preview)
+        self.paragraph_space_after.valueChanged.connect(self.update_preview)
         for widget in self.sizes.values():
             widget.valueChanged.connect(self.update_preview)
 
@@ -298,11 +306,14 @@ class LayoutScreen(QWidget):
             heading_font = self.heading_font.currentText().strip() or body_font
             body_pt = self.body_size.value()
             h1_pt = self.sizes["h1_pt"].value()
+            alignment = self.paragraph_alignment.currentData() or "justify"
+            spacing = self.paragraph_space_after.value()
         except Exception:
             return
         html = (
             f"<div style='font-family:{heading_font}; font-size:{h1_pt}pt; font-weight:600'>Sample Heading</div>"
-            f"<div style='font-family:{body_font}; font-size:{body_pt}pt'>"
+            f"<div style='font-family:{body_font}; font-size:{body_pt}pt; text-align:{alignment}; "
+            f"margin-bottom:{spacing}pt'>"
             "Sample body text shows the chosen fonts and sizes. "
             "This is only a preview; final layout is produced by LibreOffice.</div>"
         )
@@ -324,6 +335,8 @@ class LayoutScreen(QWidget):
         body_font = esc(self.body_font.currentText() or settings.layout.body_font)
         heading_font = esc(self.heading_font.currentText() or settings.layout.heading_font)
         size = self.body_size.value()
+        alignment = self.paragraph_alignment.currentData() or "justify"
+        paragraph_spacing = self.paragraph_space_after.value()
         logo = journal_folder.logo_path(journal)
         logo_html = (f"<img src='{logo.resolve().as_uri()}' style='max-width:110px; max-height:70px; margin:8px 0 18px'>"
                      if logo and logo.is_file() and selected == "title_page" else "")
@@ -381,8 +394,9 @@ class LayoutScreen(QWidget):
         html = ("<html><body style='background:#e7edf4; margin:12px;'>"
                 f"<article style='box-sizing:border-box; width:300px; min-height:390px; margin:auto; "
                 f"padding:{margin_top}px {margin_outside}px {margin_bottom}px {margin_inside}px; "
-                f"background:white; color:#1f2937; box-shadow:0 2px 8px #94a3b8; font-family:{body_font}; font-size:{size}pt; line-height:1.4;'>"
-                f"<style>h1,h2,h3{{font-family:{heading_font};text-align:center}} h1{{font-size:1.45em}} "
+                f"background:white; color:#1f2937; box-shadow:0 2px 8px #94a3b8; font-family:{body_font}; font-size:{size}pt; "
+                f"line-height:1.4; text-align:{alignment};'>"
+                f"<style>p{{margin-bottom:{paragraph_spacing}pt}} h1,h2,h3{{font-family:{heading_font};text-align:center}} h1{{font-size:1.45em}} "
                 "h2{font-size:1.2em} h3{font-size:1em} .publisher{text-align:center;margin-top:55px} "
                 ".byline{text-align:center;font-style:italic} .status{color:#b45309;font-size:9pt} "
                 ".page-header{font-size:8pt;border-bottom:1px solid #94a3b8;padding-bottom:8px;margin-bottom:18px} "
@@ -397,6 +411,8 @@ class LayoutScreen(QWidget):
         self.heading_font.setCurrentText(l.heading_font)
         self.indic_font.setCurrentText(l.indic_font)
         self.body_size.setValue(l.body_pt)
+        set_combo(self.paragraph_alignment, l.paragraph_alignment)
+        self.paragraph_space_after.setValue(l.paragraph_space_after_pt)
         self.enforce_typography.setChecked(l.enforce_journal_typography)
         self.show_script_font()
         profile = next((key for key, fonts in FONT_PROFILES.items()
@@ -484,6 +500,8 @@ class LayoutScreen(QWidget):
         l.heading_font = self.heading_font.currentText().strip() or l.heading_font
         l.indic_font = self.indic_font.currentText().strip() or l.indic_font
         l.body_pt = self.body_size.value()
+        l.paragraph_alignment = self.paragraph_alignment.currentData() or "justify"
+        l.paragraph_space_after_pt = self.paragraph_space_after.value()
         l.enforce_journal_typography = self.enforce_typography.isChecked()
         for key, box in self.sizes.items():
             setattr(l, key, box.value())

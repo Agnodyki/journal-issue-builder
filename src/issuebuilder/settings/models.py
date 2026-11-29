@@ -120,6 +120,8 @@ class LayoutSettings(Record):
     ocr_languages: str = "eng"
     body_pt: float = 11
     line_pt: float = 14
+    paragraph_alignment: str = "justify"  # left, center, right, justify
+    paragraph_space_after_pt: float = 0
     title_pt: float = 15
     subtitle_pt: float = 12
     h1_pt: float = 12

@@ -8,8 +8,11 @@ from .. import __version__
 RELEASES = [
     ("0.7.0", "Book page setup and typography",
      "Added book-specific trim sizes, margins, typography and right-hand chapter starts. Word and ODT chapters "
-     "are reformatted to the selected book style, PDF chapters are fitted within the selected page area, "
-     "and front matter and chapters now share one page size."),
+     "are reformatted to the selected book style, oversized inline and floating objects are fitted to the page, "
+     "PDF chapters are fitted within the selected page area, and front matter and chapters now share one page size. "
+     "Added left, centre, right and justified paragraph alignment plus paragraph spacing for journals and books; "
+     "added book contents page references, Roman front-matter numbering, Arabic chapter page numbers and running heads, "
+     "with settings to show or hide them and choose page-number placement; and ensured journal Contents pages are numbered."),
     ("0.6.0", "Book workflow and publishing refinements",
      "Added drag-and-drop chapter importing; let each book use a copy of the active journal logo or a separate "
      "logo; changed front and back matter to full-page tabs with individual save actions; kept month and year "

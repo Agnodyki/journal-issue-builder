@@ -72,19 +72,80 @@ def text_width_mm(layout: LayoutSettings) -> float:
     return width - layout.margin_inside - layout.margin_outside
 
 
-def fit_images_and_tables(document, layout: LayoutSettings) -> None:
-    """Shrink pictures wider than the text, and let tables fit the text width."""
-    max_width = Mm(text_width_mm(layout))
+def fit_content_to_page(document, page_width_mm: float, page_height_mm: float,
+                        margin_top_mm: float, margin_bottom_mm: float,
+                        margin_inside_mm: float, margin_outside_mm: float) -> None:
+    """Fit inline and floating Word objects, plus tables, to the text area."""
+    max_width_mm = page_width_mm - margin_inside_mm - margin_outside_mm
+    max_height_mm = page_height_mm - margin_top_mm - margin_bottom_mm
+    if max_width_mm <= 0 or max_height_mm <= 0:
+        raise ValueError("Page margins leave no printable area for images and tables.")
+    max_width = Mm(max_width_mm)
+    max_height = Mm(max_height_mm)
     for shape in document.inline_shapes:
         try:
-            if shape.width and shape.width > max_width:
-                ratio = max_width / shape.width
+            if shape.width and shape.height:
+                ratio = min(1.0, max_width / shape.width, max_height / shape.height)
+            else:
+                ratio = 1.0
+            if ratio < 1.0:
                 shape.height = int(shape.height * ratio)
-                shape.width = max_width
+                shape.width = int(shape.width * ratio)
         except (AttributeError, ZeroDivisionError, TypeError):
             continue
-    for table in document.tables:
-        tbl_pr = table._tbl.tblPr
+
+    # Anchored pictures and text boxes are not exposed as `inline_shapes`.
+    # Their A4 coordinates can otherwise leave them partially outside A5.
+    page_width_emu = int(Mm(page_width_mm))
+    page_height_emu = int(Mm(page_height_mm))
+    min_x = int(Mm(margin_inside_mm))
+    max_x = page_width_emu - int(Mm(margin_outside_mm))
+    # Word's page-relative vertical origin is the top edge.
+    min_y = int(Mm(margin_top_mm))
+    max_y = page_height_emu - int(Mm(margin_bottom_mm))
+    for anchor in document.element.body.iter(qn("wp:anchor")):
+        extent = anchor.find(qn("wp:extent"))
+        if extent is None:
+            continue
+        try:
+            cx, cy = int(extent.get("cx", "0")), int(extent.get("cy", "0"))
+            if cx <= 0 or cy <= 0:
+                continue
+            max_w_emu, max_h_emu = int(max_width), int(max_height)
+            ratio = min(1.0, max_w_emu / cx, max_h_emu / cy)
+            if ratio < 1.0:
+                cx, cy = max(1, int(cx * ratio)), max(1, int(cy * ratio))
+                extent.set("cx", str(cx)); extent.set("cy", str(cy))
+                for drawing_extent in anchor.iter(qn("a:ext")):
+                    drawing_extent.set("cx", str(cx)); drawing_extent.set("cy", str(cy))
+            pos_h = anchor.find(qn("wp:positionH"))
+            if pos_h is not None and pos_h.get("relativeFrom") in ("page", "column", "margin"):
+                offset = pos_h.find(qn("wp:posOffset"))
+                if offset is not None:
+                    if pos_h.get("relativeFrom") == "page":
+                        lower, upper = min_x, max(min_x, max_x - cx)
+                    else:
+                        lower, upper = 0, max(0, max_w_emu - cx)
+                    x = min(max(int(offset.text or 0), lower), upper)
+                    offset.text = str(x)
+            pos_v = anchor.find(qn("wp:positionV"))
+            if pos_v is not None and pos_v.get("relativeFrom") in ("page", "margin"):
+                offset = pos_v.find(qn("wp:posOffset"))
+                if offset is not None:
+                    if pos_v.get("relativeFrom") == "page":
+                        lower, upper = min_y, max(min_y, max_y - cy)
+                    else:
+                        lower, upper = 0, max(0, max_h_emu - cy)
+                    y = min(max(int(offset.text or 0), lower), upper)
+                    offset.text = str(y)
+        except (TypeError, ValueError):
+            continue
+
+    for table in document.element.body.iter(qn("w:tbl")):
+        tbl_pr = table.find(qn("w:tblPr"))
+        if tbl_pr is None:
+            tbl_pr = OxmlElement("w:tblPr")
+            table.insert(0, tbl_pr)
         width = tbl_pr.find(qn("w:tblW"))
         if width is None:
             width = OxmlElement("w:tblW")
@@ -93,15 +154,21 @@ def fit_images_and_tables(document, layout: LayoutSettings) -> None:
         width.set(qn("w:w"), "5000")  # 100 percent
         for el in tbl_pr.findall(qn("w:tblLayout")):
             tbl_pr.remove(el)
-        table.autofit = True
         # Fixed column widths from an A4 page would overflow an A5 page.
-        grid = table._tbl.find(qn("w:tblGrid"))
+        grid = table.find(qn("w:tblGrid"))
         if grid is not None:
             for col in grid.findall(qn("w:gridCol")):
                 col.getparent().remove(col)
-        for cell in table._tbl.iter(qn("w:tcW")):
+        for cell in table.iter(qn("w:tcW")):
             cell.set(qn("w:type"), "auto")
             cell.set(qn("w:w"), "0")
+
+
+def fit_images_and_tables(document, layout: LayoutSettings) -> None:
+    """Journal-layout wrapper for the shared Word content fitting pass."""
+    width, height = PAPER_SIZES_MM[layout.page_size]
+    fit_content_to_page(document, width, height, layout.margin_top, layout.margin_bottom,
+                        layout.margin_inside, layout.margin_outside)
 
 
 # --------------------------------------------------------------------------- fonts
@@ -238,7 +305,11 @@ def restyle(document, article: Article, layout: LayoutSettings) -> None:
         fmt.space_before = Pt(0)
         fmt.space_after = Pt(0)
         fmt.line_spacing_rule = WD_LINE_SPACING.SINGLE
-        size, font, bold, italic, align = layout.body_pt, body, None, None, WD_ALIGN_PARAGRAPH.JUSTIFY
+        alignments = {"left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER,
+                      "right": WD_ALIGN_PARAGRAPH.RIGHT, "justify": WD_ALIGN_PARAGRAPH.JUSTIFY}
+        size, font, bold, italic = layout.body_pt, body, None, None
+        align = alignments.get(layout.paragraph_alignment, WD_ALIGN_PARAGRAPH.JUSTIFY)
+        fmt.space_after = Pt(layout.paragraph_space_after_pt)
 
         if label == "title":
             size, font, bold, align = layout.title_pt, body, True, WD_ALIGN_PARAGRAPH.CENTER
@@ -391,6 +462,23 @@ def apply_reviewed_blocks(document, article: Article) -> Article:
     return rebuilt
 
 
+def align_body_paragraphs(document, article: Article, layout: LayoutSettings) -> None:
+    """Apply issue alignment and spacing when full typography restyling is off."""
+    alignments = {"left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER,
+                  "right": WD_ALIGN_PARAGRAPH.RIGHT, "justify": WD_ALIGN_PARAGRAPH.JUSTIFY}
+    selected = alignments.get(layout.paragraph_alignment, WD_ALIGN_PARAGRAPH.JUSTIFY)
+    labels = {block.i: block.label for block in article.blocks}
+    protected = set(FRONT_LABELS) | {"heading1", "heading2", "references"}
+    for index, paragraph in enumerate(document.paragraphs):
+        style_name = paragraph.style.name.lower()
+        if labels.get(index) in protected or style_name.startswith("heading") or style_name == "title":
+            if labels.get(index) == "references":
+                paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            continue
+        paragraph.alignment = selected
+        paragraph.paragraph_format.space_after = Pt(layout.paragraph_space_after_pt)
+
+
 def prepare_word(source: Path, target: Path, article: Article, layout: LayoutSettings) -> Path:
     """Write the laid-out Word copy that LibreOffice turns into the article PDF."""
     document = Document(str(source))
@@ -398,6 +486,8 @@ def prepare_word(source: Path, target: Path, article: Article, layout: LayoutSet
     fit_images_and_tables(document, layout)
     if article.mode == MODE_JOURNAL or layout.enforce_journal_typography:
         restyle(document, apply_reviewed_blocks(document, article), layout)
+    else:
+        align_body_paragraphs(document, article, layout)
     target.parent.mkdir(parents=True, exist_ok=True)
     document.save(str(target))
     return target

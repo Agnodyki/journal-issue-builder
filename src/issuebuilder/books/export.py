@@ -1,6 +1,7 @@
 """Build a single consistently sized PDF from book matter and chapters."""
 from __future__ import annotations
 
+import io
 import re
 import subprocess
 from pathlib import Path
@@ -8,14 +9,16 @@ from xml.sax.saxutils import escape
 
 import pikepdf
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT
+from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT, TA_RIGHT
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen import canvas
 from reportlab.platypus import BaseDocTemplate, Frame, PageBreak, PageTemplate, Paragraph, Spacer, Table, TableStyle
 
 from ..cover.logo import add_logo
+from ..assembler.numbering import to_roman
 from ..pdfops.bookmarks import update_metadata_file
 from ..pdfops.merge import concatenate
 from ..pdfops.pages import fit_to_content_box, fit_to_size, mm as points_mm
@@ -66,6 +69,8 @@ def _styles(book: Book):
     base = getSampleStyleSheet()
     body_font = _font(book.body_font)
     heading_font = _font(book.heading_font)
+    alignment = {"left": TA_LEFT, "center": TA_CENTER, "right": TA_RIGHT, "justify": TA_JUSTIFY}.get(
+        book.paragraph_alignment, TA_JUSTIFY)
     return {
         "title": ParagraphStyle("BookTitle", parent=base["Title"], fontName=heading_font,
                                 fontSize=book.title_font_size, leading=book.title_font_size * 1.28,
@@ -78,14 +83,14 @@ def _styles(book: Book):
                                    alignment=TA_CENTER, spaceAfter=16),
         "body": ParagraphStyle("BookMatter", parent=base["BodyText"], fontName=body_font,
                                 fontSize=book.body_font_size, leading=book.line_spacing_pt,
-                                alignment=TA_JUSTIFY, spaceAfter=8),
+                                alignment=alignment, spaceAfter=book.paragraph_space_after_pt),
         "small": ParagraphStyle("BookSmall", parent=base["BodyText"], fontName=body_font,
                                  fontSize=max(8, book.body_font_size - 2),
                                  leading=max(10, book.line_spacing_pt - 2), alignment=TA_LEFT),
     }
 
 
-def _matter_pdf(folder: BookFolder, book: Book) -> Path:
+def _matter_pdf(folder: BookFolder, book: Book, chapter_pages: dict[str, str] | None = None) -> Path:
     width_mm, height_mm = trim_size_mm(book.trim_size)
     size = (width_mm * mm, height_mm * mm)
     path = folder.work / "book_front_back_matter.pdf"
@@ -122,14 +127,19 @@ def _matter_pdf(folder: BookFolder, book: Book) -> Path:
 
     included = [ch for ch in book.chapters if ch.include]
     story.append(Paragraph("Contents", styles["heading"]))
-    rows = [[Paragraph("<b>Chapter</b>", styles["small"]), Paragraph("<b>Title and contributors</b>", styles["small"])]]
+    rows = [[Paragraph("<b>No.</b>", styles["small"]),
+             Paragraph("<b>Chapter title and contributors</b>", styles["small"]),
+             Paragraph("<b>Page</b>", styles["small"])]]
     for index, chapter in enumerate(included, 1):
         byline = ", ".join(chapter.authors)
         rows.append([Paragraph(str(index), styles["small"]),
-                     Paragraph(_safe(chapter.title) + ("<br/>" + _safe(byline) if byline else ""), styles["small"])])
-    table = Table(rows, colWidths=[18 * mm, size[0] - (book.margin_inside_mm + book.margin_outside_mm + 18) * mm], repeatRows=1)
+                     Paragraph(_safe(chapter.title) + ("<br/>" + _safe(byline) if byline else ""), styles["small"]),
+                     Paragraph(_safe((chapter_pages or {}).get(chapter.id, "")), styles["small"])])
+    table_width = size[0] - (book.margin_inside_mm + book.margin_outside_mm) * mm
+    table = Table(rows, colWidths=[12 * mm, table_width - 28 * mm, 16 * mm], repeatRows=1)
     table.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, 0), .6, colors.black),
                                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                               ("ALIGN", (2, 1), (2, -1), "RIGHT"),
                                ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
                                ("TOPPADDING", (0, 0), (-1, -1), 7)]))
     story += [table, PageBreak()]
@@ -164,7 +174,11 @@ def _matter_pdf(folder: BookFolder, book: Book) -> Path:
 def _style_word_chapter(source: Path, output: Path, book: Book) -> Path:
     """Set page geometry and common typography in an editable chapter source."""
     from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
+    from docx.oxml.ns import qn
     from docx.shared import Mm, Pt
+    from docx.text.paragraph import Paragraph
+    from ..builder.word_layout import fit_content_to_page
 
     doc = Document(source)
     width, height = trim_size_mm(book.trim_size)
@@ -175,31 +189,46 @@ def _style_word_chapter(source: Path, output: Path, book: Book) -> Path:
         section.bottom_margin = Mm(book.margin_bottom_mm)
         section.left_margin = Mm(book.margin_inside_mm)
         section.right_margin = Mm(book.margin_outside_mm)
+        for tag in ("w:headerReference", "w:footerReference", "w:titlePg"):
+            for element in section._sectPr.findall(qn(tag)):
+                section._sectPr.remove(element)
     from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-    if not doc.settings.element.find(qn("w:mirrorMargins")):
+    if doc.settings.element.find(qn("w:mirrorMargins")) is None:
         doc.settings.element.append(OxmlElement("w:mirrorMargins"))
+    fit_content_to_page(doc, width, height, book.margin_top_mm, book.margin_bottom_mm,
+                        book.margin_inside_mm, book.margin_outside_mm)
     normal = doc.styles["Normal"]
     normal.font.name = book.body_font
     normal.font.size = Pt(book.body_font_size)
     normal.paragraph_format.line_spacing = Pt(book.line_spacing_pt)
-    for paragraph in doc.paragraphs:
-        style_name = paragraph.style.name.lower()
+    alignments = {"left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER,
+                  "right": WD_ALIGN_PARAGRAPH.RIGHT, "justify": WD_ALIGN_PARAGRAPH.JUSTIFY}
+    body_alignment = alignments.get(book.paragraph_alignment, WD_ALIGN_PARAGRAPH.JUSTIFY)
+    for element in doc.element.body.iter(qn("w:p")):
+        paragraph = Paragraph(element, doc._body)
+        try:
+            style_name = paragraph.style.name.lower()
+        except (AttributeError, KeyError):
+            style_name = "normal"
         is_title = style_name == "title"
         is_heading = style_name.startswith("heading")
-        paragraph.paragraph_format.line_spacing = Pt(book.heading_font_size * 1.25 if is_heading else book.line_spacing_pt)
         family = book.heading_font if is_heading or is_title else book.body_font
         size = book.title_font_size if is_title else book.heading_font_size if is_heading else book.body_font_size
+        fmt = paragraph.paragraph_format
+        fmt.left_indent = None
+        fmt.right_indent = None
+        fmt.first_line_indent = None
+        fmt.space_after = Pt(book.paragraph_space_after_pt)
+        fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+        fmt.line_spacing = Pt(book.heading_font_size * 1.25 if is_heading else book.line_spacing_pt)
+        has_drawing = bool(element.xpath(".//w:drawing"))
+        if has_drawing:
+            fmt.line_spacing_rule = WD_LINE_SPACING.SINGLE
+        paragraph.alignment = (WD_ALIGN_PARAGRAPH.CENTER if (is_title or (has_drawing and not paragraph.text.strip())) else
+                               WD_ALIGN_PARAGRAPH.LEFT if is_heading else body_alignment)
         for run in paragraph.runs:
             run.font.name = family
             run.font.size = Pt(size)
-    for table in doc.tables:
-        for row in table.rows:
-            for cell in row.cells:
-                for paragraph in cell.paragraphs:
-                    for run in paragraph.runs:
-                        run.font.name = book.body_font
-                        run.font.size = Pt(book.body_font_size)
     output.parent.mkdir(parents=True, exist_ok=True)
     doc.save(output)
     return output
@@ -226,6 +255,78 @@ def _chapter_pdf(folder: BookFolder, chapter, book: Book) -> tuple[Path, int]:
     return fitted, count
 
 
+def _chapter_page_labels(matter_pages: int, chapters, insert_blanks: bool) -> dict[str, str]:
+    """Return the Arabic first-page number for each chapter after front matter."""
+    physical_pages = matter_pages
+    body_pages = 0
+    has_chapter_started = False
+    labels = {}
+    for chapter, _path, count in chapters:
+        if insert_blanks and physical_pages % 2 == 1:
+            physical_pages += 1
+            if has_chapter_started:
+                body_pages += 1
+        labels[chapter.id] = str(body_pages + 1)
+        physical_pages += count
+        body_pages += count
+        has_chapter_started = True
+    return labels
+
+
+def _fit_header(c: canvas.Canvas, text: str, font: str, size: float, max_width: float) -> str:
+    while text and c.stringWidth(text, font, size) > max_width:
+        text = text[:-1]
+    return text.rstrip()
+
+
+def _stamp_book_pdf(target: Path, book: Book, headers: list[str], numbers: list[str]) -> None:
+    """Overlay book page numbers and alternating title/chapter running heads."""
+    width_mm, height_mm = trim_size_mm(book.trim_size)
+    width, height = points_mm(width_mm), points_mm(height_mm)
+    font = _font(book.body_font)
+    size = 8
+    buffer = io.BytesIO()
+    c = canvas.Canvas(buffer, pagesize=(width, height))
+    for index, (header, number) in enumerate(zip(headers, numbers), 1):
+        c.setPageSize((width, height))
+        recto = index % 2 == 1
+        inside = points_mm(book.margin_inside_mm)
+        outside = points_mm(book.margin_outside_mm)
+        left = inside if recto else outside
+        right = width - (outside if recto else inside)
+        header_y = height - max(8, book.margin_top_mm - 8) * mm
+        number_y = max(6, book.margin_bottom_mm - 11) * mm
+        c.setFillColor(colors.black)
+        if book.show_running_headers and header:
+            text = _fit_header(c, header, font, size, right - left)
+            c.setFont(font, size)
+            if recto:
+                c.drawRightString(right, header_y, text)
+            else:
+                c.drawString(left, header_y, text)
+            c.setLineWidth(0.3)
+            c.line(left, header_y - 2.5, right, header_y - 2.5)
+        if book.show_page_numbers and number:
+            c.setFont(font, 9)
+            if book.page_number_position == "center":
+                c.drawCentredString((left + right) / 2, number_y, number)
+            elif recto:
+                c.drawRightString(right, number_y, number)
+            else:
+                c.drawString(left, number_y, number)
+        c.showPage()
+    c.save()
+    overlay = pikepdf.Pdf.open(io.BytesIO(buffer.getvalue()))
+    intermediate = target.with_name(target.stem + "_numbered.pdf")
+    intermediate.unlink(missing_ok=True)
+    with pikepdf.Pdf.open(target) as pdf:
+        for page, stamp in zip(pdf.pages, overlay.pages):
+            page.add_overlay(stamp)
+        pdf.save(intermediate)
+    overlay.close()
+    intermediate.replace(target)
+
+
 def export_book(folder: BookFolder, progress=None) -> Path:
     """Export front matter and all selected chapters into one consistently sized PDF."""
     say = progress or (lambda message: None)
@@ -236,8 +337,25 @@ def export_book(folder: BookFolder, progress=None) -> Path:
     if not selected:
         raise ValueError("Add at least one chapter and mark it for inclusion.")
     width_mm, height_mm = trim_size_mm(book.trim_size)
+    say("Preparing chapter pages")
+    chapter_pdfs = []
+    for number, chapter in enumerate(selected, 1):
+        say(f"Preparing chapter {number} of {len(selected)}: {chapter.title}")
+        chapter_pdf, page_count = _chapter_pdf(folder, chapter, book)
+        chapter_pdfs.append((chapter, chapter_pdf, page_count))
+
     say("Creating book front matter and contents")
-    matter = _matter_pdf(folder, book)
+    chapter_pages: dict[str, str] = {}
+    for _ in range(8):
+        matter = _matter_pdf(folder, book, chapter_pages)
+        with pikepdf.Pdf.open(matter) as pdf:
+            matter_count = len(pdf.pages)
+        updated = _chapter_page_labels(matter_count, chapter_pdfs, book.insert_blank_pages)
+        if updated == chapter_pages:
+            break
+        chapter_pages = updated
+    else:
+        matter = _matter_pdf(folder, book, chapter_pages)
     if book.logo_image:
         add_logo(matter, folder.path / "assets" / book.logo_image, folder.work / "book_title_logo.pdf",
                  points_mm(width_mm), points_mm(height_mm), book.logo_position)
@@ -245,24 +363,39 @@ def export_book(folder: BookFolder, progress=None) -> Path:
     parts = [matter]
     with pikepdf.Pdf.open(matter) as pdf:
         pages_so_far = len(pdf.pages)
+    headers = [""] * pages_so_far
+    numbers = [""] * pages_so_far
+    if book.show_page_numbers:
+        numbers = ["" if index == 0 else to_roman(index + 1) for index in range(pages_so_far)]
     blank_path = folder.work / "book_blank_page.pdf"
     if book.insert_blank_pages:
         blank = pikepdf.Pdf.new()
         blank.add_blank_page(page_size=(points_mm(width_mm), points_mm(height_mm)))
         blank.save(blank_path)
-    for number, chapter in enumerate(selected, 1):
-        say(f"Preparing chapter {number} of {len(selected)}: {chapter.title}")
+    body_page_number = 0
+    has_chapter_started = False
+    for chapter, chapter_path, chapter_count in chapter_pdfs:
         if book.insert_blank_pages and pages_so_far % 2 == 1:
             parts.append(blank_path)
             pages_so_far += 1
-        chapter_path, page_count = _chapter_pdf(folder, chapter, book)
+            headers.append("")
+            numbers.append("")
+            if has_chapter_started:
+                body_page_number += 1
         parts.append(chapter_path)
-        pages_so_far += page_count
+        for page_index in range(chapter_count):
+            body_page_number += 1
+            physical_page = pages_so_far + page_index + 1
+            headers.append(chapter.title if physical_page % 2 == 1 else book.title)
+            numbers.append(str(body_page_number) if book.show_page_numbers else "")
+        pages_so_far += chapter_count
+        has_chapter_started = True
     safe_title = re.sub(r"[^\w.-]+", "_", book.title).strip("_") or "book"
     target = folder.output / f"{safe_title}.pdf"
     target.parent.mkdir(parents=True, exist_ok=True)
     say("Combining pages into the book PDF")
     concatenate(parts, target)
+    _stamp_book_pdf(target, book, headers, numbers)
     update_metadata_file(target, book.title, ", ".join(c.name for c in book.contributors if c.name),
                          book.subject, ", ".join([book.language, book.subject, "ISBN " + book.isbn_print]))
     return target

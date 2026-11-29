@@ -58,7 +58,9 @@ def build_interior(plan: Plan, journal: JournalSettings, issue: IssueSettings, s
         if spec.kind == "blank":
             stamp.blank_text = BLANK_TEXT if layout.blank_page_text else ""
         else:
-            if spec.print_number:
+            # Contents are part of the numbered front matter; keep their footer
+            # number visible even if an older plan marked the spec otherwise.
+            if spec.print_number or spec.element == "contents":
                 stamp.number = number
             if spec.first_of_article:
                 placement = placements.get(spec.element)
