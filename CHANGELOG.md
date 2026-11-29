@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+
+- Added drag-and-drop chapter import to Book Publishing, matching the existing drag-and-drop article import for journals.
+- Added a book-logo choice to copy the active journal logo or select a different logo for the book.
+- Replaced the stacked front and back matter fields with full-page tabs and a separate save action for each section.
+- Fixed cover metadata so month and year stay together on the same line, and refined sparse-page OCR detection to avoid flagging short title pages.
+- Improved repeated chapter removal by removing only the selected chapter row from the Book screen.
+
 ## 0.5.0
 
 - Added a two-stage PDF workflow: OCR scanned pages per article, extract text into an editable layout draft, review it, then apply the issue-wide style. Submitted PDFs remain unchanged.
@@ -37,4 +45,4 @@
 
 ## Earlier releases
 
-See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.5.0.
+See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.6.0.

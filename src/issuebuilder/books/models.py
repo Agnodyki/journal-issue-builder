@@ -91,6 +91,7 @@ class Book(Record):
     index_note: str = ""
     trim_size: str = "A5"
     logo_image: str = ""
+    logo_source: str = "custom"  # custom or journal (copied from the active journal)
     logo_position: str = "top_right"
     body_font: str = "Liberation Serif"
     contributors: list[Contributor] = field(default_factory=list)

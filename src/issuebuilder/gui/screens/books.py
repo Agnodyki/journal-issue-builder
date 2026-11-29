@@ -1,6 +1,7 @@
 """Book Publishing screen: create edited books and compile submitted chapters."""
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
@@ -12,7 +13,9 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFileDialog
 from ...books.export import export_book
 from ...books.models import Book, Contributor, isbn13_valid
 from ...books.storage import BookFolder, BookLibrary
-from ..common import ClickOnlyComboBox, ClickOnlySpinBox, Worker, combo, error, info, note, open_folder, set_combo
+from ..common import AppState, ClickOnlyComboBox, ClickOnlySpinBox, Worker, combo, error, info, note, open_folder, set_combo
+
+CHAPTER_SUFFIXES = {".doc", ".docx", ".odt", ".rtf", ".pdf"}
 
 
 class NewBookDialog(QDialog):
@@ -27,12 +30,50 @@ class NewBookDialog(QDialog):
         buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); form.addRow(buttons)
 
 
+class ChapterDropTable(QTableWidget):
+    """Chapter list that accepts manuscript files dropped from the file manager."""
+
+    def __init__(self, on_drop, *args):
+        super().__init__(*args)
+        self.on_drop = on_drop
+        self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            super().dragMoveEvent(event)
+
+    def dropEvent(self, event):
+        if event.mimeData().hasUrls():
+            paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
+            files = []
+            for path in paths:
+                if path.is_dir():
+                    files.extend(sorted(item for item in path.iterdir()
+                                        if item.is_file() and item.suffix.lower() in CHAPTER_SUFFIXES))
+                else:
+                    files.append(path)
+            event.acceptProposedAction()
+            self.on_drop(files)
+        else:
+            super().dropEvent(event)
+
+
 class BooksScreen(QWidget):
     book_changed = Signal(str)
 
-    def __init__(self, settings):
+    def __init__(self, settings, state: AppState | None = None):
         super().__init__()
         self.settings = settings
+        self.state = state
         self.library: BookLibrary | None = None
         self.folder: BookFolder | None = None
         self.worker: Worker | None = None
@@ -61,10 +102,9 @@ class BooksScreen(QWidget):
         self.tabs = QTabWidget()
         details_content = QWidget(); self._build_details(details_content)
         chapters_content = QWidget(); self._build_chapters(chapters_content)
-        matter_content = QWidget(); self._build_matter(matter_content)
         self.details = QScrollArea(); self.details.setWidgetResizable(True); self.details.setWidget(details_content)
         self.chapters = QScrollArea(); self.chapters.setWidgetResizable(True); self.chapters.setWidget(chapters_content)
-        self.matter = QScrollArea(); self.matter.setWidgetResizable(True); self.matter.setWidget(matter_content)
+        self.matter = QWidget(); self._build_matter(self.matter)
         self.tabs.addTab(self.details, "Book details")
         self.tabs.addTab(self.chapters, "Chapters")
         self.tabs.addTab(self.matter, "Front and back matter")
@@ -80,6 +120,10 @@ class BooksScreen(QWidget):
         root.addLayout(footer)
         saved = self.settings.value("book_library", "")
         if saved and Path(saved).is_dir(): self.set_library(Path(saved))
+        if self.state is not None:
+            self.state.journal_changed.connect(self.update_journal_logo_option)
+            self.state.data_changed.connect(self.update_journal_logo_option)
+        self.update_journal_logo_option()
         self._update_view()
 
     def _build_details(self, parent: QWidget):
@@ -100,9 +144,12 @@ class BooksScreen(QWidget):
                                     ("middle", "Middle"), ("watermark", "Watermark")])
         self.logo_label = QLabel("No logo selected")
         logo_row = QHBoxLayout()
-        logo_button = QPushButton("Choose logo…"); logo_button.clicked.connect(self.choose_logo)
+        self.use_journal_logo_button = QPushButton("Use journal logo")
+        self.use_journal_logo_button.clicked.connect(self.use_journal_logo)
+        logo_button = QPushButton("Choose a different logo…"); logo_button.clicked.connect(self.choose_logo)
         remove_logo = QPushButton("Remove"); remove_logo.clicked.connect(self.remove_logo)
-        logo_row.addWidget(logo_button); logo_row.addWidget(remove_logo); logo_row.addWidget(self.logo_label, 1)
+        logo_row.addWidget(self.use_journal_logo_button); logo_row.addWidget(logo_button)
+        logo_row.addWidget(remove_logo); logo_row.addWidget(self.logo_label, 1)
         form.addRow("Book cover logo", logo_row)
         form.addRow("Logo placement", self.logo_position)
         self.contributors = QTableWidget(0, 5); self.contributors.setHorizontalHeaderLabels(["Name", "Role", "Affiliation", "Email", "ORCID"])
@@ -116,23 +163,35 @@ class BooksScreen(QWidget):
 
     def _build_matter(self, parent: QWidget):
         layout = QVBoxLayout(parent)
+        self.matter_tabs = QTabWidget()
         self.matter_fields = {}
+        self.matter_save_status = {}
         for key, label in (("dedication", "Dedication"), ("epigraph", "Epigraph"),
                            ("foreword", "Foreword"), ("preface", "Preface"),
                            ("acknowledgements", "Acknowledgements"), ("introduction", "Introduction"),
                            ("appendices", "Appendices"), ("glossary", "Glossary"),
                            ("bibliography", "Consolidated bibliography"), ("index_note", "Index / index material")):
-            layout.addWidget(QLabel(label))
-            editor = QTextEdit(); editor.setMinimumHeight(65)
+            page = QWidget()
+            page_layout = QVBoxLayout(page)
+            editor = QTextEdit()
+            editor.setPlaceholderText(f"Enter the book's {label.lower()} here…")
             self.matter_fields[key] = editor
-            layout.addWidget(editor, 1 if key in ("foreword", "preface", "introduction", "appendices", "bibliography") else 0)
-        save = QPushButton("Save front and back matter")
-        save.clicked.connect(self.save_matter)
-        layout.addWidget(save)
+            page_layout.addWidget(editor, 1)
+            footer = QHBoxLayout()
+            status = QLabel("Saved")
+            self.matter_save_status[key] = status
+            editor.textChanged.connect(lambda section=key: self.matter_save_status[section].setText("Unsaved changes"))
+            save = QPushButton(f"Save {label.lower()}")
+            save.clicked.connect(lambda _checked=False, section=key: self.save_matter_section(section))
+            footer.addWidget(status, 1)
+            footer.addWidget(save)
+            page_layout.addLayout(footer)
+            self.matter_tabs.addTab(page, label)
+        layout.addWidget(self.matter_tabs, 1)
 
     def _build_chapters(self, parent: QWidget):
         layout=QVBoxLayout(parent)
-        self.chapter_table=QTableWidget(0,5); self.chapter_table.setHorizontalHeaderLabels(["Include", "Chapter title", "Authors", "Source file", "Chapter ID"])
+        self.chapter_table=ChapterDropTable(self.add_chapters, 0, 5); self.chapter_table.setHorizontalHeaderLabels(["Include", "Chapter title", "Authors", "Source file", "Chapter ID"])
         self.chapter_table.horizontalHeader().setSectionResizeMode(1,QHeaderView.ResizeMode.Stretch)
         self.chapter_table.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.Stretch)
         self.chapter_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -141,7 +200,8 @@ class BooksScreen(QWidget):
         up=QPushButton("Move up"); up.clicked.connect(lambda:self.move_chapter(-1)); down=QPushButton("Move down"); down.clicked.connect(lambda:self.move_chapter(1))
         save=QPushButton("Save chapter order"); save.clicked.connect(self.save_chapters)
         for b in (add,remove,up,down,save): buttons.addWidget(b)
-        layout.addWidget(note("Import DOC, DOCX, ODT, RTF or PDF files. Original submissions are copied unchanged into the book folder."))
+        layout.addWidget(note("Import DOC, DOCX, ODT, RTF or PDF files, or drag them onto the chapter list. "
+                              "Original submissions are copied unchanged into the book folder."))
         layout.addWidget(self.chapter_table,1); layout.addLayout(buttons)
 
     def choose_library(self):
@@ -180,6 +240,7 @@ class BooksScreen(QWidget):
         self.folder=BookFolder(self.library,Path(self.books.itemData(index)))
         self.load_book()
         self.book_changed.emit(self.folder.load().title)
+        self.update_journal_logo_option()
         self._update_view()
 
     def load_book(self):
@@ -187,9 +248,11 @@ class BooksScreen(QWidget):
         book=self.folder.load()
         for key,field in self.fields.items(): field.setText(str(getattr(book,key)))
         self.year.setValue(book.publication_year); self.copyright_year.setValue(book.copyright_year); self.trim.setCurrentText(book.trim_size)
-        self.logo_label.setText(book.logo_image or "No logo selected")
+        source_label = "Journal logo" if book.logo_source == "journal" else "Custom logo"
+        self.logo_label.setText(f"{source_label}: {book.logo_image}" if book.logo_image else "No logo selected")
         set_combo(self.logo_position, book.logo_position)
         for key, editor in self.matter_fields.items(): editor.setPlainText(getattr(book, key))
+        for status in self.matter_save_status.values(): status.setText("Saved")
         self.contributors.setRowCount(0)
         for c in book.contributors:
             row=self.contributors.rowCount(); self.contributors.insertRow(row)
@@ -230,28 +293,59 @@ class BooksScreen(QWidget):
         if not self.folder:return
         file,_=QFileDialog.getOpenFileName(self,"Choose book logo","","Images (*.png *.jpg *.jpeg)")
         if not file:return
-        source=Path(file); name="cover_logo"+source.suffix.lower()
-        (self.folder.path/"assets").mkdir(parents=True,exist_ok=True)
-        import shutil
-        shutil.copyfile(source,self.folder.path/"assets"/name)
-        book=self.folder.load(); book.logo_image=name; self.folder.save(book)
-        self.logo_label.setText(name)
+        self._save_logo(Path(file), "custom")
+
+    def update_journal_logo_option(self, *_args):
+        logo = None
+        if self.state is not None and self.state.journal is not None:
+            journal = self.state.journal.load_journal()
+            logo = self.state.journal.logo_path(journal)
+        available = logo is not None and logo.is_file()
+        self.use_journal_logo_button.setEnabled(available and self.folder is not None)
+        self.use_journal_logo_button.setToolTip(
+            "Copy the current journal logo into this book's assets." if available
+            else "Set a journal logo on the Journal screen first."
+        )
+
+    def use_journal_logo(self):
+        if self.folder is None or self.state is None or self.state.journal is None:
+            return
+        journal = self.state.journal.load_journal()
+        source = self.state.journal.logo_path(journal)
+        if source is None or not source.is_file():
+            info(self, "Journal logo unavailable", "Choose a journal logo before using it on this book.")
+            return
+        self._save_logo(source, "journal")
+
+    def _save_logo(self, source: Path, kind: str):
+        name = "cover_logo" + source.suffix.lower()
+        assets = self.folder.path / "assets"
+        assets.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, assets / name)
+        book = self.folder.load()
+        book.logo_image = name
+        book.logo_source = kind
+        self.folder.save(book)
+        source_label = "Journal logo" if kind == "journal" else "Custom logo"
+        self.logo_label.setText(f"{source_label}: {name}")
 
     def remove_logo(self):
         if not self.folder:return
-        book=self.folder.load(); book.logo_image=""; self.folder.save(book)
+        book=self.folder.load(); book.logo_image=""; book.logo_source="custom"; self.folder.save(book)
         self.logo_label.setText("No logo selected")
 
-    def save_matter(self):
-        if not self.folder: return
+    def save_matter_section(self, key: str):
+        if not self.folder or key not in self.matter_fields:
+            return
         book = self.folder.load()
-        for key, editor in self.matter_fields.items(): setattr(book, key, editor.toPlainText().strip())
+        setattr(book, key, self.matter_fields[key].toPlainText())
         self.folder.save(book)
-        info(self, "Book matter", "Front and back matter saved.")
+        self.matter_save_status[key].setText("Saved")
 
-    def add_chapters(self):
+    def add_chapters(self, files=None):
         if not self.folder:return
-        files,_=QFileDialog.getOpenFileNames(self,"Select chapter files","","Documents (*.doc *.docx *.odt *.rtf *.pdf)")
+        if files is None:
+            files,_=QFileDialog.getOpenFileNames(self,"Select chapter files","","Documents (*.doc *.docx *.odt *.rtf *.pdf)")
         if not files:return
         book=self.folder.load(); failures=[]
         for file in files:

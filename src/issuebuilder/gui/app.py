@@ -139,7 +139,7 @@ class MainWindow(QMainWindow):
             ("Export", ExportScreen(self.state)),
             ("Offprints", OffprintsScreen(self.state)),
             ("Past issues", PastIssuesScreen(self.state, self.open_past_issue)),
-            ("Book Publishing", BooksScreen(self.settings)),
+            ("Book Publishing", BooksScreen(self.settings, self.state)),
         ]
         for title, screen in self.screens:
             self.tabs.addTab(screen, title)

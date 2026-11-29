@@ -6,6 +6,11 @@ from .. import __version__
 
 
 RELEASES = [
+    ("0.6.0", "Book workflow and publishing refinements",
+     "Added drag-and-drop chapter importing; let each book use a copy of the active journal logo or a separate "
+     "logo; changed front and back matter to full-page tabs with individual save actions; kept month and year "
+     "together in one-line cover metadata; refined sparse-page OCR detection; and made repeated chapter removal "
+     "remove only the selected table row."),
     ("0.5.0", "PDF text workflow and interface refinements",
      "Added per-PDF OCR, editable text/layout extraction and a separate issue-style stage while preserving the "
      "submitted PDF; made issue-wide fonts easier to find; added one-line journal and issue metadata cover settings; "
