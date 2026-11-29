@@ -39,6 +39,30 @@ def fit_to_size(source: Path, target: Path, width_mm: float, height_mm: float) -
         return len(out.pages)
 
 
+def fit_to_content_box(source: Path, target: Path, width_mm: float, height_mm: float,
+                       top_mm: float, bottom_mm: float, inside_mm: float,
+                       outside_mm: float) -> int:
+    """Fit source pages within a book's text area on the selected trim size."""
+    usable_w = width_mm - inside_mm - outside_mm
+    usable_h = height_mm - top_mm - bottom_mm
+    if usable_w <= 0 or usable_h <= 0:
+        raise ValueError("Book margins leave no usable area on the selected page size.")
+    with Pdf.open(source) as src:
+        out = Pdf.new()
+        for number, page in enumerate(src.pages, 1):
+            w, h = page_size_mm(page)
+            out.add_blank_page(page_size=(mm(width_mm), mm(height_mm)))
+            scale = min(usable_w / w, usable_h / h)
+            box_w, box_h = mm(w * scale), mm(h * scale)
+            left_mm = inside_mm if number % 2 == 1 else outside_mm
+            x = mm(left_mm) + (mm(usable_w) - box_w) / 2
+            y = mm(bottom_mm) + (mm(usable_h) - box_h) / 2
+            out.pages[-1].add_overlay(page, Rectangle(x, y, x + box_w, y + box_h))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        out.save(target)
+        return len(out.pages)
+
+
 def scale_factor(source: Path, width_mm: float) -> float:
     """How much the pages of a PDF shrink when fitted to the given width."""
     with Pdf.open(source) as src:

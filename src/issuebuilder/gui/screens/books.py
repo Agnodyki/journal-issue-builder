@@ -7,13 +7,15 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-                               QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
+                               QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QFontComboBox,
                                QScrollArea, QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 
 from ...books.export import export_book
 from ...books.models import Book, Contributor, isbn13_valid
 from ...books.storage import BookFolder, BookLibrary
-from ..common import AppState, ClickOnlyComboBox, ClickOnlySpinBox, Worker, combo, error, info, note, open_folder, set_combo
+from ...books.layout import TRIM_SIZE_CHOICES
+from ...books.layout import trim_size_mm
+from ..common import AppState, ClickOnlyComboBox, ClickOnlySpinBox, Worker, combo, error, info, note, open_folder, set_combo, spin
 
 CHAPTER_SUFFIXES = {".doc", ".docx", ".odt", ".rtf", ".pdf"}
 
@@ -67,6 +69,11 @@ class ChapterDropTable(QTableWidget):
             super().dropEvent(event)
 
 
+class ClickOnlyFontComboBox(QFontComboBox):
+    def wheelEvent(self, event) -> None:
+        event.ignore()
+
+
 class BooksScreen(QWidget):
     book_changed = Signal(str)
 
@@ -103,9 +110,12 @@ class BooksScreen(QWidget):
         details_content = QWidget(); self._build_details(details_content)
         chapters_content = QWidget(); self._build_chapters(chapters_content)
         self.details = QScrollArea(); self.details.setWidgetResizable(True); self.details.setWidget(details_content)
+        layout_content = QWidget(); self._build_book_layout(layout_content)
+        self.book_layout = QScrollArea(); self.book_layout.setWidgetResizable(True); self.book_layout.setWidget(layout_content)
         self.chapters = QScrollArea(); self.chapters.setWidgetResizable(True); self.chapters.setWidget(chapters_content)
         self.matter = QWidget(); self._build_matter(self.matter)
         self.tabs.addTab(self.details, "Book details")
+        self.tabs.addTab(self.book_layout, "Book layout and fonts")
         self.tabs.addTab(self.chapters, "Chapters")
         self.tabs.addTab(self.matter, "Front and back matter")
 
@@ -139,7 +149,6 @@ class BooksScreen(QWidget):
             field = QLineEdit(); self.fields[key] = field; form.addRow(label, field)
         self.year = ClickOnlySpinBox(); self.year.setRange(1450, 2200); form.addRow("Publication year", self.year)
         self.copyright_year = ClickOnlySpinBox(); self.copyright_year.setRange(1450, 2200); form.addRow("Copyright year", self.copyright_year)
-        self.trim = ClickOnlyComboBox(); self.trim.addItems(["A5", "A4"]); form.addRow("Trim size", self.trim)
         self.logo_position = combo([("top_left", "Top left"), ("top_right", "Top right"),
                                     ("middle", "Middle"), ("watermark", "Watermark")])
         self.logo_label = QLabel("No logo selected")
@@ -160,6 +169,48 @@ class BooksScreen(QWidget):
         layout.addWidget(QLabel("Editors, authors and other contributors"))
         layout.addWidget(self.contributors, 1)
         row=QHBoxLayout(); row.addWidget(add); row.addWidget(remove); save=QPushButton("Save book details"); save.clicked.connect(self.save_details); row.addStretch(); row.addWidget(save); layout.addLayout(row)
+
+    def _build_book_layout(self, parent: QWidget):
+        layout = QVBoxLayout(parent)
+        form = QFormLayout()
+        self.page_size = combo(TRIM_SIZE_CHOICES, "A5")
+        form.addRow("Book page size", self.page_size)
+        self.margin_top = spin(20, 0, 80, 1, 1, " mm")
+        self.margin_bottom = spin(20, 0, 80, 1, 1, " mm")
+        self.margin_inside = spin(22, 0, 80, 1, 1, " mm")
+        self.margin_outside = spin(18, 0, 80, 1, 1, " mm")
+        margins = QHBoxLayout()
+        for label, control in (("Top", self.margin_top), ("Bottom", self.margin_bottom),
+                               ("Inside / binding", self.margin_inside), ("Outside", self.margin_outside)):
+            margins.addWidget(QLabel(label)); margins.addWidget(control)
+        form.addRow("Margins", margins)
+        self.chapter_recto = QCheckBox("Start each chapter on a right-hand page (insert a blank page when needed)")
+        self.chapter_recto.setChecked(True)
+        form.addRow("Chapter starts", self.chapter_recto)
+        layout.addWidget(note("This book setup is independent of Journal → Layout. A5 is 148 × 210 mm. "
+                              "PDF chapters keep their original typography and are fitted inside these margins; "
+                              "Word and ODT chapters are reformatted using the typography below."))
+        layout.addLayout(form)
+
+        typography = QFormLayout()
+        self.body_font = ClickOnlyFontComboBox(); self.body_font.setEditable(True); self.body_font.setCurrentText("Liberation Serif")
+        self.heading_font = ClickOnlyFontComboBox(); self.heading_font.setEditable(True); self.heading_font.setCurrentText("Liberation Sans")
+        self.body_size = spin(11, 5, 40, 0.5, 1, " pt")
+        self.heading_size = spin(16, 5, 48, 0.5, 1, " pt")
+        self.title_size = spin(22, 8, 60, 0.5, 1, " pt")
+        self.line_spacing = spin(14.5, 6, 60, 0.5, 1, " pt")
+        typography.addRow("Body font", self.body_font)
+        typography.addRow("Headings font", self.heading_font)
+        typography.addRow("Body text size", self.body_size)
+        typography.addRow("Heading size", self.heading_size)
+        typography.addRow("Book title size", self.title_size)
+        typography.addRow("Body line spacing", self.line_spacing)
+        layout.addWidget(QLabel("<b>Book typography</b>"))
+        layout.addLayout(typography)
+        save = QPushButton("Save book layout and fonts")
+        save.clicked.connect(self.save_book_layout)
+        layout.addWidget(save, 0, Qt.AlignmentFlag.AlignRight)
+        layout.addStretch(1)
 
     def _build_matter(self, parent: QWidget):
         layout = QVBoxLayout(parent)
@@ -247,7 +298,14 @@ class BooksScreen(QWidget):
         if not self.folder:return
         book=self.folder.load()
         for key,field in self.fields.items(): field.setText(str(getattr(book,key)))
-        self.year.setValue(book.publication_year); self.copyright_year.setValue(book.copyright_year); self.trim.setCurrentText(book.trim_size)
+        self.year.setValue(book.publication_year); self.copyright_year.setValue(book.copyright_year)
+        set_combo(self.page_size, book.trim_size)
+        self.margin_top.setValue(book.margin_top_mm); self.margin_bottom.setValue(book.margin_bottom_mm)
+        self.margin_inside.setValue(book.margin_inside_mm); self.margin_outside.setValue(book.margin_outside_mm)
+        self.chapter_recto.setChecked(book.insert_blank_pages)
+        self.body_font.setCurrentText(book.body_font); self.heading_font.setCurrentText(book.heading_font)
+        self.body_size.setValue(book.body_font_size); self.heading_size.setValue(book.heading_font_size)
+        self.title_size.setValue(book.title_font_size); self.line_spacing.setValue(book.line_spacing_pt)
         source_label = "Journal logo" if book.logo_source == "journal" else "Custom logo"
         self.logo_label.setText(f"{source_label}: {book.logo_image}" if book.logo_image else "No logo selected")
         set_combo(self.logo_position, book.logo_position)
@@ -281,13 +339,37 @@ class BooksScreen(QWidget):
             if value and not isbn13_valid(value):
                 QMessageBox.warning(self, "Invalid ISBN", f"The {key.replace('_', ' ')} must be a valid 13-digit ISBN (check digit included).")
                 return
-        book.publication_year=self.year.value(); book.copyright_year=self.copyright_year.value(); book.trim_size=self.trim.currentText()
+        book.publication_year=self.year.value(); book.copyright_year=self.copyright_year.value()
         book.logo_position=self.logo_position.currentData()
         book.contributors=[]
         for row in range(self.contributors.rowCount()):
             vals=[self.contributors.item(row,col).text() if self.contributors.item(row,col) else "" for col in range(5)]
             if vals[0].strip(): book.contributors.append(Contributor(name=vals[0],role=vals[1] or "Author",affiliation=vals[2],email=vals[3],orcid=vals[4]))
         self.folder.save(book); self.books.setItemText(self.books.currentIndex(),book.title); info(self,"Book details","Book details saved.")
+
+    def save_book_layout(self):
+        if not self.folder:
+            return
+        width, height = trim_size_mm(self.page_size.currentData() or "A5")
+        if (self.margin_inside.value() + self.margin_outside.value() >= width - 20 or
+                self.margin_top.value() + self.margin_bottom.value() >= height - 20):
+            QMessageBox.warning(self, "Margins too large", "The selected margins leave too little printable area for this book size.")
+            return
+        book = self.folder.load()
+        book.trim_size = self.page_size.currentData() or "A5"
+        book.margin_top_mm = self.margin_top.value()
+        book.margin_bottom_mm = self.margin_bottom.value()
+        book.margin_inside_mm = self.margin_inside.value()
+        book.margin_outside_mm = self.margin_outside.value()
+        book.insert_blank_pages = self.chapter_recto.isChecked()
+        book.body_font = self.body_font.currentText().strip() or "Liberation Serif"
+        book.heading_font = self.heading_font.currentText().strip() or "Liberation Sans"
+        book.body_font_size = self.body_size.value()
+        book.heading_font_size = self.heading_size.value()
+        book.title_font_size = self.title_size.value()
+        book.line_spacing_pt = self.line_spacing.value()
+        self.folder.save(book)
+        info(self, "Book layout", "Book page size, margins, chapter starts and typography saved.")
 
     def choose_logo(self):
         if not self.folder:return

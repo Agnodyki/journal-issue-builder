@@ -90,10 +90,20 @@ class Book(Record):
     bibliography: str = ""
     index_note: str = ""
     trim_size: str = "A5"
+    margin_top_mm: float = 20
+    margin_bottom_mm: float = 20
+    margin_inside_mm: float = 22
+    margin_outside_mm: float = 18
+    insert_blank_pages: bool = True  # start each chapter on a right-hand page
     logo_image: str = ""
     logo_source: str = "custom"  # custom or journal (copied from the active journal)
     logo_position: str = "top_right"
     body_font: str = "Liberation Serif"
+    heading_font: str = "Liberation Sans"
+    body_font_size: float = 11
+    heading_font_size: float = 16
+    title_font_size: float = 22
+    line_spacing_pt: float = 14.5
     contributors: list[Contributor] = field(default_factory=list)
     chapters: list[Chapter] = field(default_factory=list)
     created_at: str = ""

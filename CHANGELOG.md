@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- Added separate book layout settings for A5, A4, B5 and common trade sizes, with independent inside, outside, top and bottom margins.
+- Added book typography controls for body and heading fonts, title and heading sizes, body size and line spacing.
+- Added an option to start each chapter on a right-hand page by inserting blank pages when needed.
+- Made Word and ODT chapters use the selected book page size, margins and typography; fitted PDF chapters to the same page size and printable area.
+- Unified front matter and chapter page sizes so exported books no longer mix A4 chapters with A5 front matter.
+
 ## 0.6.0
 
 - Added drag-and-drop chapter import to Book Publishing, matching the existing drag-and-drop article import for journals.
@@ -45,4 +53,4 @@
 
 ## Earlier releases
 
-See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.6.0.
+See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.7.0.
