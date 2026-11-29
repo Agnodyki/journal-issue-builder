@@ -145,6 +145,7 @@ class MainWindow(QMainWindow):
             self.tabs.addTab(screen, title)
         self.setCentralWidget(self.tabs)
         self.statusBar().showMessage("Ready")
+        self.setSizeGripEnabled(True)
         self.build_menus()
         self.state.journal_changed.connect(self.refresh_issue_list)
         self.state.issue_changed.connect(self.refresh_issue_list)
@@ -194,8 +195,8 @@ class MainWindow(QMainWindow):
             self.setMinimumSize(680, 480)
             return
         area = screen.availableGeometry()
-        width = min(1200, max(600, area.width() - 48))
-        height = min(740, max(480, area.height() - 72))
+        width = max(600, area.width() - 48)
+        height = max(480, area.height() - 72)
         self.setMinimumSize(min(760, width), min(540, height))
         self.resize(width, height)
         self.move(area.x() + (area.width() - width) // 2,

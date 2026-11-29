@@ -7,8 +7,9 @@ import sys
 from .tools.external import ExternalTool
 from .tools.ghostscript import GHOSTSCRIPT
 from .tools.libreoffice import LIBREOFFICE
+from .tools.ocr import OCRMY_PDF
 
-TOOLS: list[ExternalTool] = [LIBREOFFICE, GHOSTSCRIPT]
+TOOLS: list[ExternalTool] = [LIBREOFFICE, GHOSTSCRIPT, OCRMY_PDF]
 
 # (import names to try, name shown to the user, what it is needed for)
 LIBRARIES = [

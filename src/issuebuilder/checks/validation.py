@@ -150,7 +150,7 @@ def _check_article(a: Article, s: IssueSettings, issue_folder: IssueFolder | Non
                 out.append(Finding("warning", where, f"Could not check image resolution: {exc}"))
     article_text = " ".join(block.text for block in a.blocks)
     if not article_text and issue_folder is not None and a.source_kind == "pdf" and a.source_file:
-        source = issue_folder.path / a.source_file
+        source = issue_folder.path / (a.processed_file or a.source_file)
         if source.is_file():
             try:
                 article_text = " ".join(line.text for line in inspect.text_lines(source))

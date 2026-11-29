@@ -69,6 +69,7 @@ class Stamp:
     number: str = ""
     header: str = ""
     citation: str = ""               # first page of an article
+    citation_y_offset_pt: float = 0   # place citation below a running header when both are present
     doi_url: str = ""
     blank_text: str = ""             # "This page intentionally left blank"
     proof: bool = False
@@ -140,11 +141,12 @@ def overlay_pdf(stamps: list[Stamp], style: StampStyle) -> tuple[bytes, list[tup
             c.setFont(SERIF, size)
             text = s.citation + (f"  {s.doi_url}" if s.doi_url else "")
             text = _fit(c, text, SERIF, size, text_width)
-            c.drawString(left, header_y, text)
+            citation_y = header_y - s.citation_y_offset_pt
+            c.drawString(left, citation_y, text)
             if s.doi_url and s.doi_url in text:
                 start = left + c.stringWidth(text[: text.index(s.doi_url)], SERIF, size)
                 end = start + c.stringWidth(s.doi_url, SERIF, size)
-                links.append((n, (start, header_y - 2, end, header_y + size)))
+                links.append((n, (start, citation_y - 2, end, citation_y + size)))
 
         if s.number:
             c.setFont(SERIF, style.number_pt)

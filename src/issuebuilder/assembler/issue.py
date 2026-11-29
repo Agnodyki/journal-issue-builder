@@ -218,7 +218,11 @@ def _lay_out(settings: IssueSettings, articles: list[Article], counts: dict[str,
                 article = by_id[slot.name]
                 if layout.header_on:
                     rule = layout.header_right if physical % 2 == 1 else layout.header_left
-                    spec.header = {"journal": short, "article": article.header_title()}.get(rule, "")
+                    # Keep article opening pages clean: the article title is
+                    # already in the page body, so the running head is journal-only.
+                    spec.header = short if spec.first_of_article else {
+                        "journal": short, "article": article.header_title()
+                    }.get(rule, "")
                 if not article.stamp_numbers:
                     spec.print_number = False
                     spec.header = ""

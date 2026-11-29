@@ -16,6 +16,7 @@ from ..settings.defaults import PAPER_SIZES_MM
 from ..settings.load_save import IssueFolder
 from ..settings.models import MODE_JOURNAL, MODE_PDF, Article, Author, IssueSettings
 from ..tools import libreoffice
+from ..tools.ocr import make_searchable
 from .docx_reader import clean_copy
 from .pdf_reader import check_pdf
 
@@ -75,7 +76,7 @@ def _import_one(issue: IssueFolder, settings: IssueSettings, source: Path, artic
     work.mkdir(parents=True, exist_ok=True)
 
     if suffix in PDF_TYPES:
-        _import_pdf(settings, copied, article)
+        _import_pdf(settings, copied, article, work)
     else:
         _import_word(issue, settings, copied, article, work)
 
@@ -112,11 +113,19 @@ def _import_word(issue: IssueFolder, settings: IssueSettings, copied: Path, arti
         article.warnings.append("No title found. Mark it on the Review screen.")
 
 
-def _import_pdf(settings: IssueSettings, copied: Path, article: Article) -> None:
+def _import_pdf(settings: IssueSettings, copied: Path, article: Article, work: Path) -> None:
     article.source_kind = "pdf"
     article.mode = MODE_PDF
     report = check_pdf(copied)
+    if settings.layout.ocr_scanned_pdfs:
+        ocr_copy = make_searchable(copied, work / "ocr-searchable.pdf", settings.layout.ocr_languages)
+        article.processed_file = str(ocr_copy.relative_to(work.parents[1])).replace("\\", "/")
+        report = check_pdf(ocr_copy)
+        if report.ok:
+            article.warnings.append("OCR used a searchable working copy; the submitted PDF is preserved.")
     if not report.ok:
+        if "no readable text" in report.problem.lower() and not settings.layout.ocr_scanned_pdfs:
+            raise ValueError(report.problem + " Enable scanned-PDF OCR in Layout → Page and fonts to process it.")
         raise ValueError(report.problem)
     article.page_count = report.pages
     suggestions = report.suggestions

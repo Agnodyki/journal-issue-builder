@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QFileDialog, QFormLayout
                                QVBoxLayout, QWidget)
 
 from ...cover.spine import fits_on_sheet, wrap_size
+from ...cover.logo import TOP_LOGO_MAX_HEIGHT, TOP_LOGO_TOP_INSET
 from ...cover.wrap import physical
 from ...settings.models import GLUE, STAPLE, PrintSettings
 from ..common import AppState, combo, info, int_spin, note, set_combo, spin
@@ -617,15 +618,16 @@ class CoverPrintScreen(QWidget):
             position = self.logo_position.currentData()
             fraction = .42 if position == "watermark" else .16 if position in ("top_left", "top_right") else .24
             max_width = int(width * fraction)
-            max_height = int(height * (.42 if position == "watermark" else .10 if position in ("top_left", "top_right") else .16))
+            max_height = int(height * (.42 if position == "watermark" else TOP_LOGO_MAX_HEIGHT
+                                       if position in ("top_left", "top_right") else .16))
             scaled = logo.scaled(max_width, max_height, Qt.AspectRatioMode.KeepAspectRatio,
                                  Qt.TransformationMode.SmoothTransformation)
             if position in ("middle", "watermark"):
                 x, y = (width - scaled.width()) // 2, (height - scaled.height()) // 2
             elif position == "top_left":
-                x, y = int(width * .06), int(height * .045)
+                x, y = int(width * .06), int(height * TOP_LOGO_TOP_INSET)
             else:
-                x, y = width - scaled.width() - int(width * .06), int(height * .045)
+                x, y = width - scaled.width() - int(width * .06), int(height * TOP_LOGO_TOP_INSET)
             painter.save()
             if position == "watermark":
                 painter.setOpacity(.2)

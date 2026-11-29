@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.2
+
+- Added issue-wide font and size normalization for Word articles, with per-script font and size settings for bilingual issues.
+- Added optional OCR for scanned PDFs through OCRmyPDF and Tesseract, preserving the submitted PDF and creating a searchable working copy.
+- Changed article opening-page headers to show the journal name instead of repeating the article title; moved citation details below the header rule.
+- Kept top-corner cover logos inside the top colour band and matched logo placement between preview and exported cover.
+- Made the Export tab's Outputs, Checks and results sections vertically resizable, improved check-message wrapping, and increased the initial window size.
+
 ## 0.4.1
 
 - Added a searchable past-issues archive with actions to reopen an issue, open its output folder, or open its electronic issue PDF.
@@ -20,4 +28,4 @@
 
 ## Earlier releases
 
-See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.4.1.
+See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.4.2.

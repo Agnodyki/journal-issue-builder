@@ -6,6 +6,11 @@ from .. import __version__
 
 
 RELEASES = [
+    ("0.4.2", "Typography, OCR and export refinements",
+     "Added issue-wide fonts and sizes for Word articles with per-script settings for bilingual issues; added "
+     "optional OCR for scanned PDFs; made article opening-page headers journal-only and separated citations; "
+     "kept top-corner cover logos within the top colour band; and made the Export checks and results panes "
+     "resizable with easier-to-read messages."),
     ("0.4.1", "Issue archive, cover patterns and refinement",
      "Added a searchable past-issues archive with reopen and exported-PDF access; added 14 vector-inspired "
      "cover patterns and line-by-line cover detail placement; improved journal-logo selection and print defaults; "

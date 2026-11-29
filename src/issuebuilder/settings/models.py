@@ -115,6 +115,10 @@ class LayoutSettings(Record):
     heading_font: str = "Liberation Sans"    # Arial-like
     indic_font: str = "Manjari"
     script_fonts: dict[str, str] = field(default_factory=dict)
+    script_sizes: dict[str, float] = field(default_factory=dict)
+    enforce_journal_typography: bool = True
+    ocr_scanned_pdfs: bool = False
+    ocr_languages: str = "eng"
     body_pt: float = 11
     line_pt: float = 14
     title_pt: float = 15
@@ -279,6 +283,7 @@ class Article(Record):
     version: int = FILE_VERSION
     id: str = ""
     source_file: str = ""      # relative to the issue folder, inside originals/
+    processed_file: str = ""   # optional OCR searchable PDF copy relative to the issue folder
     source_kind: str = ""      # "word" or "pdf"
     source_name: str = ""      # the file name the author sent
     source_hash: str = ""      # SHA-256, to catch the same article in two issues

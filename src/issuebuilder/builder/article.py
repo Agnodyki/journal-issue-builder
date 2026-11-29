@@ -65,7 +65,7 @@ def build_articles(issue: IssueFolder, articles: list[Article], layout: LayoutSe
             if article.mode == MODE_PDF:
                 if progress:
                     progress(f"Fitting PDF article {article.id} to {layout.page_size}")
-                source = issue.path / article.source_file
+                source = issue.path / (article.processed_file or article.source_file)
                 article.page_count = pdfpages.fit_to_size(source, target, width, height)
                 key_file.write_text(key)
             else:

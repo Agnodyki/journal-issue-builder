@@ -118,7 +118,7 @@ class ArticleDialog(QDialog):
         form.addRow("DOI", self.doi)
 
         modes = [(MODE_JOURNAL, "Journal style (restyled in the journal template)"),
-                 (MODE_ORIGINAL, "Author's style (only page size and margins changed)")]
+                 (MODE_ORIGINAL, "Author's style (unless issue-wide typography is enabled)")]
         if article.source_kind == "pdf":
             modes = [(MODE_PDF, "PDF as sent (scaled to the page size if needed)")]
         self.mode = combo(modes, article.mode)

@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFormLayout, QGroupBox, QHBoxLayout,
                                QHeaderView, QLabel, QPlainTextEdit, QProgressBar, QPushButton,
-                               QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QScrollArea, QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout, QWidget)
 
 from ...checks.validation import check_issue
 from ...outputs.export import run_export
 from ...tools.ghostscript import pdfa_support
-from ..common import AppState, Worker, ask, error, int_spin, note, open_file, open_folder
+from ..common import AppState, Worker, ask, error, int_spin, open_file, open_folder
 
 
 class OptionRow(QWidget):
@@ -40,7 +42,7 @@ class ExportScreen(QWidget):
         self.worker: Worker | None = None
 
         outputs = QGroupBox("Outputs")
-        outputs.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        outputs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         out_layout = QVBoxLayout(outputs)
         out_layout.setSpacing(10)
 
@@ -98,9 +100,17 @@ class ExportScreen(QWidget):
         checks_layout = QVBoxLayout(checks)
         self.findings = QTableWidget(0, 3)
         self.findings.setHorizontalHeaderLabels(["Level", "Where", "Message"])
+        self.findings.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.findings.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
         self.findings.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.findings.setColumnWidth(1, 260)
+        self.findings.setWordWrap(True)
+        self.findings.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.findings.verticalHeader().setMinimumSectionSize(28)
+        self.findings.setMinimumHeight(130)
+        self.findings.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.findings.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.findings.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         run_checks = QPushButton("Run checks")
         run_checks.clicked.connect(self.run_checks)
         checks_layout.addWidget(self.findings)
@@ -118,20 +128,38 @@ class ExportScreen(QWidget):
         self.step = QLabel("")
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
+        self.log.setMinimumHeight(70)
         buttons = QHBoxLayout()
         buttons.addWidget(self.export_button)
         buttons.addWidget(open_button)
         buttons.addWidget(log_button)
         buttons.addStretch()
 
+        outputs_scroll = QScrollArea()
+        outputs_scroll.setWidgetResizable(True)
+        outputs_scroll.setWidget(outputs)
+        outputs_scroll.setMinimumHeight(130)
+        outputs_scroll.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+        results = QGroupBox("Export results and messages")
+        results_layout = QVBoxLayout(results)
+        results_layout.addWidget(self.log)
+
+        self.sections = QSplitter(Qt.Orientation.Vertical)
+        self.sections.setChildrenCollapsible(False)
+        self.sections.addWidget(outputs_scroll)
+        self.sections.addWidget(checks)
+        self.sections.addWidget(results)
+        self.sections.setStretchFactor(0, 1)
+        self.sections.setStretchFactor(1, 3)
+        self.sections.setStretchFactor(2, 2)
+        self.sections.setSizes([185, 310, 150])
+
         layout = QVBoxLayout(self)
-        layout.addWidget(outputs)
-        layout.addWidget(checks, 1)
+        layout.addWidget(self.sections, 1)
         layout.addLayout(buttons)
         layout.addWidget(self.progress)
         layout.addWidget(self.step)
-        layout.addWidget(note("Results and notes:"))
-        layout.addWidget(self.log, 1)
         state.issue_changed.connect(self.load)
 
     def load(self) -> None:
@@ -184,6 +212,7 @@ class ExportScreen(QWidget):
             self.findings.insertRow(0)
             self.findings.setItem(0, 0, QTableWidgetItem("OK"))
             self.findings.setItem(0, 2, QTableWidgetItem("No problems found."))
+        self.findings.resizeRowsToContents()
 
     def run_checks(self):
         if self.state.issue is None:

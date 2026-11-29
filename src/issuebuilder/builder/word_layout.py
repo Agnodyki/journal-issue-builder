@@ -21,6 +21,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Mm, Pt, RGBColor
 from docx.text.paragraph import Paragraph
+from docx.text.run import Run
 
 from ..settings.defaults import PAPER_SIZES_MM
 from ..settings.models import Article, LayoutSettings, MODE_JOURNAL
@@ -169,6 +170,38 @@ def _has_content_other_than_text(paragraph) -> bool:
         or any(True for _ in p.iter("{http://schemas.openxmlformats.org/officeDocument/2006/math}oMath"))
 
 
+def _split_run_by_script(run: Run) -> list[Run]:
+    """Split mixed-script text so bilingual runs can receive separate typography."""
+    text = run.text
+    if not text:
+        return [run]
+    segments: list[tuple[str, str]] = []
+    active = ""
+    for character in text:
+        found = next(iter(scripts_in(character)), "")
+        script = found or active
+        if segments and segments[-1][0] == script:
+            segments[-1] = (script, segments[-1][1] + character)
+        else:
+            segments.append((script, character))
+        if found:
+            active = found
+    if len(segments) < 2:
+        return [run]
+    element = run._element
+    parent = element.getparent()
+    index = parent.index(element)
+    output = []
+    for offset, (_script, value) in enumerate(segments):
+        clone = deepcopy(element)
+        parent.insert(index + offset, clone)
+        part = Run(clone, run._parent)
+        part.text = value
+        output.append(part)
+    parent.remove(element)
+    return output
+
+
 # --------------------------------------------------------------------------- restyling
 
 def restyle(document, article: Article, layout: LayoutSettings) -> None:
@@ -255,21 +288,28 @@ def restyle(document, article: Article, layout: LayoutSettings) -> None:
             fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
             fmt.line_spacing = Pt(layout.line_pt * (size / layout.body_pt))
         p.alignment = align
-        for run in p.runs:
-            scripts = scripts_in(run.text or "")
-            complex_font = script_font(sorted(scripts)[0], indic, layout.script_fonts,
-                                       headings=font == heading) if scripts else None
-            # Superscript markers and footnote numbers keep their own size.
-            if run.font.superscript or run._element.find(qn("w:footnoteReference")) is not None:
-                set_run_font(run, font, None, indic, complex_font)
-                continue
-            set_run_font(run, font, size, indic, complex_font)
-            if bold is not None:
-                run.font.bold = bold
-            if italic is not None:
-                run.font.italic = italic
-            if label in ("title", "subtitle", "heading1", "heading2"):
-                run.font.color.rgb = BLACK  # Word heading styles are often blue
+        for original_run in list(p.runs):
+            for run in _split_run_by_script(original_run):
+                scripts = scripts_in(run.text or "")
+                script = sorted(scripts)[0] if scripts else ""
+                complex_font = script_font(script, indic, layout.script_fonts,
+                                           headings=font == heading) if scripts else None
+                run_size = size
+                if script and layout.script_sizes.get(script):
+                    # Preserve the paragraph hierarchy while applying the configured
+                    # language size as its body-text baseline.
+                    run_size *= layout.script_sizes[script] / max(layout.body_pt, 0.1)
+                # Superscript markers and footnote numbers keep their own size.
+                if run.font.superscript or run._element.find(qn("w:footnoteReference")) is not None:
+                    set_run_font(run, font, None, indic, complex_font)
+                    continue
+                set_run_font(run, font, run_size, indic, complex_font)
+                if bold is not None:
+                    run.font.bold = bold
+                if italic is not None:
+                    run.font.italic = italic
+                if label in ("title", "subtitle", "heading1", "heading2"):
+                    run.font.color.rgb = BLACK  # Word heading styles are often blue
         if label in FRONT_LABELS:
             last_front = index
 
@@ -356,7 +396,7 @@ def prepare_word(source: Path, target: Path, article: Article, layout: LayoutSet
     document = Document(str(source))
     setup_pages(document, layout)
     fit_images_and_tables(document, layout)
-    if article.mode == MODE_JOURNAL:
+    if article.mode == MODE_JOURNAL or layout.enforce_journal_typography:
         restyle(document, apply_reviewed_blocks(document, article), layout)
     target.parent.mkdir(parents=True, exist_ok=True)
     document.save(str(target))

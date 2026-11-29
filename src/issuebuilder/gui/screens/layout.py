@@ -6,8 +6,8 @@ from html import escape
 from pathlib import Path
 
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFontComboBox, QFormLayout, QGridLayout, QGroupBox,
-                               QHBoxLayout, QLabel, QPushButton, QScrollArea, QTabWidget, QTextBrowser, QTextEdit,
-                               QVBoxLayout, QWidget)
+                               QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QTabWidget, QTextBrowser,
+                               QTextEdit, QVBoxLayout, QWidget)
 
 from ...settings.models import ANY, LEFT, RIGHT, LayoutSettings
 from ...settings.script_fonts import SUPPORTED_SCRIPTS, import_user_font
@@ -88,6 +88,7 @@ class LayoutScreen(QWidget):
         self.indic_font = font_box("Noto Serif Malayalam")
         self.script_choice = combo([(script, script) for script in SUPPORTED_SCRIPTS])
         self.script_font_choice = font_box("Noto Serif Malayalam")
+        self.script_size_choice = spin(11, 5, 40, 0.5, 1, " pt", click_only=True)
         self.script_choice.currentIndexChanged.connect(self.show_script_font)
         map_font = QPushButton("Map font to script")
         map_font.clicked.connect(self.map_script_font)
@@ -99,6 +100,8 @@ class LayoutScreen(QWidget):
         mapping_row.addWidget(self.script_choice)
         mapping_row.addWidget(QLabel("Font"))
         mapping_row.addWidget(self.script_font_choice, 1)
+        mapping_row.addWidget(QLabel("Body size"))
+        mapping_row.addWidget(self.script_size_choice)
         mapping_row.addWidget(map_font)
         mapping_row.addWidget(add_font)
         self.font_profile = combo([("custom", "Custom fonts")] +
@@ -119,9 +122,23 @@ class LayoutScreen(QWidget):
         page_form.addRow("Headings font", self.heading_font)
         page_form.addRow("Font for Indian scripts", self.indic_font)
         page_form.addRow(font_mapping)
-        page_form.addRow(note("Fonts must be installed on this computer. Liberation fonts come with "
-                              "LibreOffice. Add a local OTF/TTF font and map it to its script here. "
-                              "Manjari is included with the Linux installer."))
+        self.enforce_typography = QCheckBox("Apply issue fonts and sizes to all imported Word articles")
+        self.enforce_typography.setChecked(True)
+        page_form.addRow(self.enforce_typography)
+        page_form.addRow(note("When enabled, original Word formatting is replaced so every article follows this "
+                              "issue's typography. Latin text uses Body font and Body text size; set each additional "
+                              "script here. For bilingual issues, map both scripts."))
+        self.ocr_scanned_pdfs = QCheckBox("Run OCR on scanned PDF articles during import")
+        self.ocr_languages = QLineEdit("eng")
+        self.ocr_languages.setPlaceholderText("eng or eng+mal")
+        ocr_row = QHBoxLayout()
+        ocr_row.addWidget(self.ocr_scanned_pdfs)
+        ocr_row.addWidget(QLabel("Tesseract languages"))
+        ocr_row.addWidget(self.ocr_languages, 1)
+        page_form.addRow(ocr_row)
+        page_form.addRow(note("OCR applies to image-only PDFs. It requires OCRmyPDF, Tesseract and the selected "
+                              "Tesseract language data. It creates a searchable copy while preserving the submitted "
+                              "PDF's appearance; PDF typography itself is not restyled."))
 
         self.preview = QTextEdit()
         self.preview.setReadOnly(True)
@@ -154,7 +171,6 @@ class LayoutScreen(QWidget):
         self.header_on = QCheckBox("Print running headers")
         self.header_left = combo(HEADER_CHOICES)
         self.header_right = combo(HEADER_CHOICES)
-        self.header_first = QCheckBox("Header also on the first page of each article")
         self.citation = QCheckBox("Citation line (journal, volume, pages, DOI) on each article's first page")
         self.number_position = combo([("outside", "Outside corner"), ("centre", "Centre")])
         self.roman = QCheckBox("Front matter in roman numerals (i, ii, iii)")
@@ -166,7 +182,7 @@ class LayoutScreen(QWidget):
         header_form.addRow(self.header_on)
         header_form.addRow("Left pages show", self.header_left)
         header_form.addRow("Right pages show", self.header_right)
-        header_form.addRow(self.header_first)
+        header_form.addRow(note("Article opening pages show the journal name only; the article title stays in the page body."))
         header_form.addRow(self.citation)
         header_form.addRow("Page number position", self.number_position)
         header_form.addRow(self.roman)
@@ -243,7 +259,7 @@ class LayoutScreen(QWidget):
 
         for widget in (
             self.page_size, self.print_arrangement, self.font_profile, self.body_font, self.heading_font, self.indic_font,
-            self.header_on, self.header_first, self.citation, self.roman, self.blank_text,
+            self.header_on, self.citation, self.roman, self.blank_text,
         ):
             try:
                 widget.currentIndexChanged.connect(self._mark_dirty)
@@ -382,6 +398,9 @@ class LayoutScreen(QWidget):
         self.body_font.setCurrentText(l.body_font)
         self.heading_font.setCurrentText(l.heading_font)
         self.indic_font.setCurrentText(l.indic_font)
+        self.enforce_typography.setChecked(l.enforce_journal_typography)
+        self.ocr_scanned_pdfs.setChecked(l.ocr_scanned_pdfs)
+        self.ocr_languages.setText(l.ocr_languages)
         self.show_script_font()
         profile = next((key for key, fonts in FONT_PROFILES.items()
                         if fonts == (l.body_font, l.heading_font, l.indic_font)), "custom")
@@ -393,7 +412,6 @@ class LayoutScreen(QWidget):
         self.header_on.setChecked(l.header_on)
         set_combo(self.header_left, l.header_left)
         set_combo(self.header_right, l.header_right)
-        self.header_first.setChecked(l.header_first_page)
         self.citation.setChecked(l.citation_line)
         set_combo(self.number_position, l.number_position)
         self.roman.setChecked(l.roman_front_matter)
@@ -423,6 +441,7 @@ class LayoutScreen(QWidget):
         font = settings.script_fonts.get(script, settings.indic_font if script == "Malayalam" else
                                          f"Noto Serif {script}")
         self.script_font_choice.setCurrentText(font)
+        self.script_size_choice.setValue(settings.script_sizes.get(script, settings.body_pt))
 
     def map_script_font(self) -> None:
         if self.state.issue is None:
@@ -434,11 +453,13 @@ class LayoutScreen(QWidget):
             return
         settings = self.state.issue.load()
         settings.layout.script_fonts[script] = font
+        settings.layout.script_sizes[script] = self.script_size_choice.value()
         if script == "Malayalam":
             settings.layout.indic_font = font
         self.state.issue.save(settings)
         self.state.data_changed.emit()
-        info(self, "Font mapped", f"{font} will be used for {script} text in generated pages.")
+        info(self, "Language style saved", f"{font} at {self.script_size_choice.value():g} pt will be used "
+                                                f"for {script} text in generated pages.")
 
     def add_font_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Add a font file", "",
@@ -465,6 +486,9 @@ class LayoutScreen(QWidget):
         l.body_font = self.body_font.currentText().strip() or l.body_font
         l.heading_font = self.heading_font.currentText().strip() or l.heading_font
         l.indic_font = self.indic_font.currentText().strip() or l.indic_font
+        l.enforce_journal_typography = self.enforce_typography.isChecked()
+        l.ocr_scanned_pdfs = self.ocr_scanned_pdfs.isChecked()
+        l.ocr_languages = self.ocr_languages.text().strip() or "eng"
         for key, box in self.sizes.items():
             setattr(l, key, box.value())
         for key, box in self.margins.items():
@@ -472,7 +496,6 @@ class LayoutScreen(QWidget):
         l.header_on = self.header_on.isChecked()
         l.header_left = self.header_left.currentData()
         l.header_right = self.header_right.currentData()
-        l.header_first_page = self.header_first.isChecked()
         l.citation_line = self.citation.isChecked()
         l.number_position = self.number_position.currentData()
         l.roman_front_matter = self.roman.isChecked()
@@ -527,7 +550,6 @@ class LayoutScreen(QWidget):
         self.header_on.setChecked(defaults.header_on)
         set_combo(self.header_left, defaults.header_left)
         set_combo(self.header_right, defaults.header_right)
-        self.header_first.setChecked(defaults.header_first_page)
         self.citation.setChecked(defaults.citation_line)
         set_combo(self.number_position, defaults.number_position)
         self.roman.setChecked(defaults.roman_front_matter)
