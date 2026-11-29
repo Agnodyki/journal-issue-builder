@@ -102,6 +102,13 @@ class ClickOnlyDoubleSpinBox(QDoubleSpinBox):
         event.ignore()
 
 
+class ClickOnlySpinBox(QSpinBox):
+    """An integer field that changes only through explicit editing or arrow clicks."""
+
+    def wheelEvent(self, event) -> None:
+        event.ignore()
+
+
 def spin(value: float, low: float, high: float, step: float = 0.5, decimals: int = 1,
          suffix: str = "", *, click_only: bool = False) -> QDoubleSpinBox:
     box = ClickOnlyDoubleSpinBox() if click_only else QDoubleSpinBox()
@@ -114,8 +121,8 @@ def spin(value: float, low: float, high: float, step: float = 0.5, decimals: int
     return box
 
 
-def int_spin(value: int, low: int, high: int) -> QSpinBox:
-    box = QSpinBox()
+def int_spin(value: int, low: int, high: int, *, click_only: bool = False) -> QSpinBox:
+    box = ClickOnlySpinBox() if click_only else QSpinBox()
     box.setRange(low, high)
     box.setValue(value)
     return box

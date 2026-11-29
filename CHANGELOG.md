@@ -1,9 +1,18 @@
 # Changelog
 
+## 0.4.1
+
+- Added a searchable past-issues archive with actions to reopen an issue, open its output folder, or open its electronic issue PDF.
+- Added 14 vector-inspired patterns to generated front and back covers, plus per-line top, bottom or hide placement for cover details.
+- Made the journal's selected logo available directly to cover design and refined its small top-corner placement.
+- Added print defaults and stopped mouse-wheel scrolling from changing cover and print numeric fields; added header defaults.
+- Made the Review split adjustable, set its table and live preview to a balanced layout, and resized preview pages with the pane.
+
 ## 0.4.0
 
-- Added optional logos to journal covers and book title pages, with top-left, top-right, middle and watermark placement.
-- Added journal cover detail placement choices and horizontal stripe, square and rugged generated patterns.
+- Added the selected journal logo to covers and book title pages, with top-left, top-right, middle and watermark placement.
+- Added line-by-line top, bottom or hide choices for journal cover details and horizontal stripe, square and rugged patterns.
+- Added print defaults and prevented mouse-wheel changes to numeric cover and print settings.
 - Added live front-cover and inside-page previews that respond to selection and layout changes.
 - Added A3 page layout support and explicit A5-on-A4 and A4-on-A3 booklet print arrangements.
 - Prevented dropdown selections in Page and fonts from changing when the mouse wheel passes over them.
@@ -11,4 +20,4 @@
 
 ## Earlier releases
 
-See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.3.1.
+See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.4.1.

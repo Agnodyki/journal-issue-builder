@@ -2,7 +2,7 @@
 
 Offline desktop software (Windows and Linux) that turns submitted articles in mixed formats into a finished journal issue: one electronic PDF, print-ready files, and single-article offprints.
 
-Version: 0.4.0 (implementation status updated 2026-11-29). The software is a working first version;
+Version: 0.4.1 (implementation status updated 2026-11-29). The software is a working first version;
 the original plan below has been reconciled with the implementation and remaining validation work.
 
 ## Current implementation status

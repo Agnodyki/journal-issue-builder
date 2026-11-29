@@ -49,6 +49,7 @@ class ReviewScreen(QWidget):
         self.preview_timer.setSingleShot(True)
         self.preview_timer.setInterval(600)
         self.preview_timer.timeout.connect(self.update_preview)
+        self._preview_page_pixmaps: list[tuple[QLabel, QPixmap]] = []
 
         self.picker = QComboBox()
         self.picker.currentIndexChanged.connect(self.pick)
@@ -66,9 +67,11 @@ class ReviewScreen(QWidget):
 
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Label", "Confidence", "Text"])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self.table.setColumnWidth(0, 160)
-        self.table.setColumnWidth(1, 92)
+        self.table.setColumnWidth(0, 145)
+        self.table.setColumnWidth(1, 100)
         self.table.setWordWrap(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -88,18 +91,29 @@ class ReviewScreen(QWidget):
         edit.clicked.connect(self.edit_selected)
         history = QPushButton("Correction history")
         history.clicked.connect(self.show_correction_history)
-        actions = QHBoxLayout()
-        actions.addWidget(self.quick)
-        actions.addWidget(set_selected)
-        actions.addWidget(merge)
-        actions.addWidget(edit)
-        actions.addWidget(self.next_uncertain)
-        actions.addWidget(self.uncertain)
-        actions.addStretch()
-        actions.addWidget(history)
-        actions.addWidget(apply)
+        actions = QVBoxLayout()
+        edit_row = QHBoxLayout()
+        edit_row.addWidget(self.quick, 1)
+        edit_row.addWidget(set_selected)
+        edit_row.addWidget(merge)
+        edit_row.addWidget(edit)
+        merge_row = QHBoxLayout()
+        merge_row.addWidget(merge)
+        merge_row.addWidget(edit)
+        uncertain_row = QHBoxLayout()
+        uncertain_row.addWidget(self.next_uncertain)
+        uncertain_row.addWidget(self.uncertain, 1)
+        finish_row = QHBoxLayout()
+        finish_row.addWidget(history)
+        apply.setText("Update details")
+        finish_row.addWidget(apply)
+        actions.addLayout(edit_row)
+        actions.addLayout(merge_row)
+        actions.addLayout(uncertain_row)
+        actions.addLayout(finish_row)
 
         left = QWidget()
+        left.setMinimumWidth(0)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.addWidget(note("Each paragraph has a label. Orange rows are uncertain: please check them. "
@@ -116,7 +130,9 @@ class ReviewScreen(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(pages_widget)
+        self.preview_scroll = scroll
         right = QWidget()
+        right.setMinimumWidth(0)
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.addWidget(self.preview_button)
@@ -126,9 +142,13 @@ class ReviewScreen(QWidget):
         splitter = QSplitter()
         splitter.addWidget(left)
         splitter.addWidget(right)
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 2)
-        splitter.setSizes([820, 560])
+        splitter.setOrientation(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        splitter.setHandleWidth(8)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([1, 1])
+        splitter.splitterMoved.connect(lambda *_: QTimer.singleShot(0, self._resize_preview_pages))
 
         layout = QVBoxLayout(self)
         layout.addLayout(top)
@@ -399,6 +419,7 @@ class ReviewScreen(QWidget):
             widget = self.pages.takeAt(0).widget()
             if widget is not None:
                 widget.deleteLater()
+        self._preview_page_pixmaps.clear()
 
     def update_preview(self) -> None:
         if self.article is None or self.state.issue is None:
@@ -406,6 +427,7 @@ class ReviewScreen(QWidget):
         if self.worker is not None and self.worker.isRunning():
             return
         issue, article_id = self.state.issue, self.article.id
+        preview_width = max(220, min(1000, self.preview_scroll.viewport().width() - 36))
 
         def job(progress):
             settings = issue.load()
@@ -413,7 +435,7 @@ class ReviewScreen(QWidget):
             problems = build_articles(issue, [article], settings.layout, progress)
             if problems:
                 raise RuntimeError("\n".join(problems))
-            return render_pages(article_pdf_path(issue, article_id))
+            return render_pages(article_pdf_path(issue, article_id), width_px=preview_width)
 
         self.preview_button.setEnabled(False)
         self.preview_info.setText("Laying out the article…")
@@ -435,7 +457,7 @@ class ReviewScreen(QWidget):
             pixmap = QPixmap()
             pixmap.loadFromData(data, "PNG")
             label = QLabel()
-            label.setPixmap(pixmap)
+            self._preview_page_pixmaps.append((label, pixmap))
             label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             label.setStyleSheet("border: 1px solid #999; background: white;")
             caption = QLabel(f"Page {n}")
@@ -443,6 +465,18 @@ class ReviewScreen(QWidget):
             self.pages.addWidget(label)
             self.pages.addWidget(caption)
         self.pages.addStretch()
+        self._resize_preview_pages()
+
+    def _resize_preview_pages(self) -> None:
+        if not self._preview_page_pixmaps:
+            return
+        width = max(180, self.preview_scroll.viewport().width() - 36)
+        for label, source in self._preview_page_pixmaps:
+            label.setPixmap(source.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self._resize_preview_pages)
 
 
 def render_pages(pdf_path, max_pages: int = 40, width_px: int = 420) -> list[bytes]:

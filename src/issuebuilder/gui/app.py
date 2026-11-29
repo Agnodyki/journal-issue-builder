@@ -22,6 +22,7 @@ from .screens.issue import IssueScreen, NewIssueDialog
 from .screens.journal import JournalScreen
 from .screens.layout import LayoutScreen
 from .screens.offprints import OffprintsScreen
+from .screens.past_issues import PastIssuesScreen
 from .screens.review import ReviewScreen
 
 APP_NAME = "Journal Issue Builder"
@@ -137,6 +138,7 @@ class MainWindow(QMainWindow):
             ("Cover and print", CoverPrintScreen(self.state)),
             ("Export", ExportScreen(self.state)),
             ("Offprints", OffprintsScreen(self.state)),
+            ("Past issues", PastIssuesScreen(self.state, self.open_past_issue)),
             ("Book Publishing", BooksScreen(self.settings)),
         ]
         for title, screen in self.screens:
@@ -244,6 +246,10 @@ class MainWindow(QMainWindow):
             match = [i for i in self.state.journal.list_issues() if str(i.path) == path]
             if match:
                 self.state.open_issue(match[0])
+
+    def open_past_issue(self, issue) -> None:
+        self.state.open_issue(issue)
+        self.tabs.setCurrentIndex(1)
 
     def new_issue(self) -> None:
         journal = self.state.journal

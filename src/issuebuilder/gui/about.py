@@ -6,9 +6,15 @@ from .. import __version__
 
 
 RELEASES = [
+    ("0.4.1", "Issue archive, cover patterns and refinement",
+     "Added a searchable past-issues archive with reopen and exported-PDF access; added 14 vector-inspired "
+     "cover patterns and line-by-line cover detail placement; improved journal-logo selection and print defaults; "
+     "prevented mouse-wheel changes to cover and print values; added header defaults; and made Review panes, "
+     "table columns and page previews resizable."),
     ("0.4.0", "Cover design, page setup and live previews",
-     "Added reusable logos with placement options for books and journals; expanded journal cover patterns and "
-     "journal/issue detail placement; added live front-cover and inside-page previews; added A3 page setup and "
+     "Added the selected journal logo to covers and book title pages with placement options; added line-by-line "
+     "cover detail placement, more patterns and print defaults; added live front-cover and inside-page previews; "
+     "added A3 page setup and "
      "A5-on-A4 / A4-on-A3 booklet choices; prevented dropdowns from changing on mouse-wheel scrolling; "
      "and added About, version history and project credits."),
     ("0.3.1", "Interface and workflow improvements",

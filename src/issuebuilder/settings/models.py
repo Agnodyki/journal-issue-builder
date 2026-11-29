@@ -201,6 +201,11 @@ class CoverSettings(Record):
     logo_image: str = ""
     logo_position: str = "top_right"
     details_position: str = "middle"
+    detail_positions: dict[str, str] = field(default_factory=lambda: {
+        "journal_name": "top", "issue_name": "top", "volume": "top", "issue_number": "top",
+        "month": "top", "year": "top", "publisher": "bottom", "website": "bottom",
+        "email": "bottom", "print_issn": "bottom", "online_issn": "bottom",
+    })
 
 
 @dataclass

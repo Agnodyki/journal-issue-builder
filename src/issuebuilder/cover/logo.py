@@ -17,8 +17,12 @@ def add_logo(page: Path, logo: Path, target: Path, width_pt: float, height_pt: f
         return page
     reader = ImageReader(str(logo))
     image_w, image_h = reader.getSize()
-    fraction = .42 if position == "watermark" else .24
-    max_w, max_h = width_pt * fraction, height_pt * (.42 if position == "watermark" else .16)
+    if position == "watermark":
+        max_w, max_h = width_pt * .42, height_pt * .42
+    elif position in ("top_left", "top_right"):
+        max_w, max_h = width_pt * .16, height_pt * .10
+    else:
+        max_w, max_h = width_pt * .24, height_pt * .16
     scale = min(max_w / image_w, max_h / image_h)
     draw_w, draw_h = image_w * scale, image_h * scale
     if position == "top_left":

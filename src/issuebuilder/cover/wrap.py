@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import io
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from reportlab.lib.colors import Color, HexColor, black, white
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.shared import RGBColor
+from docx.shared import Mm, RGBColor
 
 from ..builder import front_matter as fm
 from ..pdfops import compose, merge
@@ -56,6 +57,210 @@ def image_page(image: Path, target: Path, width_mm: float, height_mm: float) -> 
     c.showPage()
     c.save()
     return target
+
+
+def _polygon(c, points, *, fill=False):
+    path = c.beginPath()
+    path.moveTo(*points[0])
+    for point in points[1:]:
+        path.lineTo(*point)
+    path.close()
+    c.drawPath(path, stroke=0 if fill else 1, fill=1 if fill else 0)
+
+
+def _flower(c, x: float, y: float, radius: float):
+    for angle in range(0, 360, 72):
+        a = math.radians(angle)
+        c.circle(x + math.cos(a) * radius * .62, y + math.sin(a) * radius * .62,
+                 radius * .34, stroke=1, fill=0)
+    c.circle(x, y, radius * .2, stroke=1, fill=0)
+
+
+def _leaf(c, x: float, y: float, size: float, angle: float = 0):
+    c.saveState()
+    c.translate(x, y)
+    c.rotate(angle)
+    path = c.beginPath()
+    path.moveTo(0, 0)
+    path.curveTo(size * .35, size * .55, size * .85, size * .45, size, 0)
+    path.curveTo(size * .7, -size * .5, size * .25, -size * .35, 0, 0)
+    c.drawPath(path, stroke=1, fill=0)
+    c.line(0, 0, size * .88, 0)
+    c.restoreState()
+
+
+def _rich_pattern(c, w: float, h: float, pattern: str):
+    """Draw named print-safe vector motifs over the selected cover colour."""
+    unit = _mm(9)
+    primary = [HexColor("#e63946"), HexColor("#f4c430"), HexColor("#2463a6")]
+    c.setLineWidth(_mm(.45))
+    if pattern == "bauhaus":
+        tile = unit * 3
+        for row, y in enumerate(range(0, int(h + tile), int(tile))):
+            for col, x in enumerate(range(0, int(w + tile), int(tile))):
+                c.setFillColor(Color(primary[(row + col) % 3].red, primary[(row + col) % 3].green,
+                                     primary[(row + col) % 3].blue, alpha=.55))
+                mode = (row + col) % 3
+                if mode == 0:
+                    c.circle(x + tile * .5, y + tile * .5, tile * .38, stroke=0, fill=1)
+                elif mode == 1:
+                    _polygon(c, [(x + tile*.5, y + tile*.9), (x + tile*.9, y + tile*.1),
+                                 (x + tile*.1, y + tile*.1)], fill=True)
+                else:
+                    c.rect(x + tile*.15, y + tile*.15, tile*.7, tile*.7, stroke=0, fill=1)
+    elif pattern == "swiss_grid":
+        step = unit * 1.5
+        c.setStrokeColor(Color(1, 1, 1, alpha=.45))
+        for x in range(0, int(w + step), int(step)):
+            c.setLineWidth(_mm(1.3) if x % int(step * 4) == 0 else _mm(.3))
+            c.line(x, 0, x, h)
+        for y in range(0, int(h + step), int(step)):
+            c.setLineWidth(_mm(1.3) if y % int(step * 4) == 0 else _mm(.3))
+            c.line(0, y, w, y)
+        c.setFillColor(Color(primary[0].red, primary[0].green, primary[0].blue, alpha=.5))
+        c.rect(0, h * .68, w * .28, h * .12, stroke=0, fill=1)
+    elif pattern == "tessellation":
+        size = unit * 1.15
+        row = 0
+        y = 0
+        while y < h + size:
+            x = -size if row % 2 else 0
+            while x < w + size:
+                pts = [(x + size * math.cos(math.radians(a)), y + size * math.sin(math.radians(a)))
+                       for a in range(0, 360, 60)]
+                c.setStrokeColor(Color(1, 1, 1, alpha=.5))
+                c.setFillColor(Color(1, 1, 1, alpha=.12 if row % 2 else .28))
+                _polygon(c, pts, fill=True)
+                x += size * 2
+            row += 1
+            y += size * 1.72
+    elif pattern == "chevron":
+        step = unit * 1.3
+        c.setStrokeColor(Color(1, 1, 1, alpha=.48))
+        c.setLineWidth(_mm(1.1))
+        for y in range(-int(step), int(h + step), int(step)):
+            for x in range(-int(step), int(w + step), int(step)):
+                c.line(x, y, x + step * .5, y + step * .45)
+                c.line(x + step * .5, y + step * .45, x + step, y)
+                c.line(x + step * .5, y + step * .45, x + step, y + step)
+    elif pattern == "guilloche":
+        step = unit * .52
+        c.setStrokeColor(Color(1, 1, 1, alpha=.35))
+        c.setLineWidth(_mm(.32))
+        for offset in range(0, int(h + step), int(step)):
+            path = c.beginPath()
+            for index in range(161):
+                x = w * index / 160
+                y = offset + math.sin(index * .19 + offset * .03) * step * .9
+                if index == 0:
+                    path.moveTo(x, y)
+                else:
+                    path.lineTo(x, y)
+            c.drawPath(path, stroke=1, fill=0)
+    elif pattern == "millefleur":
+        step = unit * .95
+        c.setStrokeColor(Color(1, 1, 1, alpha=.65))
+        for row, y in enumerate(range(0, int(h + step), int(step))):
+            for col, x in enumerate(range(0, int(w + step), int(step))):
+                _flower(c, x + (row % 2) * step * .4, y, step * (.22 + (col % 3) * .035))
+                _leaf(c, x + step * .28, y - step * .15, step * .36, 35 + (col % 2) * 35)
+    elif pattern == "chinoiserie":
+        tile = unit * 4
+        c.setStrokeColor(Color(1, 1, 1, alpha=.56))
+        for y in range(0, int(h + tile), int(tile)):
+            for x in range(0, int(w + tile), int(tile)):
+                c.line(x, y + tile * .22, x + tile, y + tile * .22)
+                c.arc(x + tile*.08, y + tile*.12, x + tile*.52, y + tile*.48, 0, 180)
+                c.arc(x + tile*.42, y + tile*.12, x + tile*.94, y + tile*.48, 0, 180)
+                c.line(x + tile*.18, y + tile*.22, x + tile*.18, y + tile*.58)
+                c.line(x + tile*.82, y + tile*.22, x + tile*.82, y + tile*.58)
+                _flower(c, x + tile*.32, y + tile*.66, tile*.14)
+                _flower(c, x + tile*.68, y + tile*.72, tile*.11)
+    elif pattern in ("foliage", "arts_crafts"):
+        tile = unit * (2.8 if pattern == "foliage" else 3.8)
+        c.setStrokeColor(Color(1, 1, 1, alpha=.55))
+        for row, y in enumerate(range(0, int(h + tile), int(tile))):
+            for x in range(0, int(w + tile), int(tile)):
+                path = c.beginPath()
+                if pattern == "foliage":
+                    path.moveTo(x, y)
+                    path.curveTo(x + tile*.2, y + tile*.2, x - tile*.1, y + tile*.55, x + tile*.35, y + tile)
+                    c.drawPath(path, stroke=1, fill=0)
+                    _leaf(c, x + tile*.08, y + tile*.22, tile*.38, 35)
+                    _leaf(c, x + tile*.1, y + tile*.56, tile*.38, -30)
+                    _leaf(c, x + tile*.24, y + tile*.76, tile*.32, 32)
+                else:
+                    path.moveTo(x, y + tile*.5)
+                    path.curveTo(x + tile*.35, y + tile*1.1, x + tile*.65, y - tile*.1, x + tile, y + tile*.5)
+                    c.drawPath(path, stroke=1, fill=0)
+                    for factor in (.22, .5, .78):
+                        _leaf(c, x + tile*factor, y + tile*.5, tile*.35, 38)
+                        _leaf(c, x + tile*factor, y + tile*.5, tile*.35, 142)
+                    _flower(c, x + tile*.5, y + tile*.5, tile*.16)
+    elif pattern == "marbled":
+        step = unit * .42
+        c.setStrokeColor(Color(1, 1, 1, alpha=.4))
+        c.setLineWidth(_mm(.35))
+        for line in range(-2, int(h / step) + 3):
+            path = c.beginPath()
+            for i in range(161):
+                x = w * i / 160
+                y = line * step + math.sin(i * .11 + line * .7) * step * 1.4 + math.sin(i * .037) * step
+                if i == 0:
+                    path.moveTo(x, y)
+                else:
+                    path.lineTo(x, y)
+            c.drawPath(path, stroke=1, fill=0)
+    elif pattern == "damask":
+        tile = unit * 3.2
+        c.setStrokeColor(Color(1, 1, 1, alpha=.58))
+        for row, y in enumerate(range(0, int(h + tile), int(tile))):
+            for x in range(0, int(w + tile), int(tile)):
+                xx = x + (row % 2) * tile * .5
+                _flower(c, xx + tile*.5, y + tile*.5, tile*.2)
+                _leaf(c, xx + tile*.5, y + tile*.5, tile*.48, 45)
+                _leaf(c, xx + tile*.5, y + tile*.5, tile*.48, 135)
+                _leaf(c, xx + tile*.5, y + tile*.5, tile*.48, 225)
+                _leaf(c, xx + tile*.5, y + tile*.5, tile*.48, 315)
+    elif pattern == "art_nouveau":
+        tile = unit * 3.7
+        c.setStrokeColor(Color(1, 1, 1, alpha=.58))
+        for x in range(0, int(w + tile), int(tile)):
+            path = c.beginPath()
+            path.moveTo(x + tile*.5, 0)
+            path.curveTo(x - tile*.25, h*.3, x + tile*1.25, h*.68, x + tile*.45, h)
+            c.drawPath(path, stroke=1, fill=0)
+            for fraction in (.2, .42, .64, .84):
+                y = h * fraction
+                _leaf(c, x + tile*.42, y, tile*.55, 35)
+                _leaf(c, x + tile*.42, y, tile*.55, 145)
+            _flower(c, x + tile*.48, h*.5, tile*.2)
+    elif pattern == "art_deco":
+        tile = unit * 4
+        c.setStrokeColor(Color(1, 1, 1, alpha=.6))
+        c.setLineWidth(_mm(.7))
+        for x in range(0, int(w + tile), int(tile)):
+            for ring in range(1, 7):
+                inset = ring * tile * .11
+                c.arc(x + inset, -tile*.15 + inset, x + tile - inset, tile*1.1 - inset, 20, 140)
+            for ray in range(-2, 3):
+                c.line(x + tile*.5, 0, x + tile*.5 + ray*tile*.18, h)
+    elif pattern == "paisley":
+        tile = unit * 3.2
+        c.setStrokeColor(Color(1, 1, 1, alpha=.56))
+        for row, y in enumerate(range(0, int(h + tile), int(tile))):
+            for x in range(0, int(w + tile), int(tile)):
+                xx = x + (row % 2) * tile*.5
+                c.saveState()
+                c.translate(xx + tile*.5, y + tile*.5)
+                c.rotate(30 if row % 2 else -30)
+                path = c.beginPath()
+                path.moveTo(0, -tile*.42)
+                path.curveTo(tile*.58, -tile*.12, tile*.34, tile*.48, -tile*.04, tile*.38)
+                path.curveTo(-tile*.4, tile*.28, -tile*.28, -tile*.08, 0, -tile*.42)
+                c.drawPath(path, stroke=1, fill=0)
+                _flower(c, 0, 0, tile*.11)
+                c.restoreState()
 
 
 def _design_background(target: Path, width_mm: float, height_mm: float, color: str, pattern: str) -> Path:
@@ -126,6 +331,10 @@ def _design_background(target: Path, width_mm: float, height_mm: float, color: s
                 x += spacing * 1.35
             row += 1
             y += spacing * .65
+    elif pattern in {"bauhaus", "swiss_grid", "tessellation", "chevron", "guilloche", "millefleur",
+                     "chinoiserie", "foliage", "arts_crafts", "marbled", "damask", "art_nouveau",
+                     "art_deco", "paisley"}:
+        _rich_pattern(c, w, h, pattern)
     c.showPage()
     c.save()
     return target
@@ -147,25 +356,56 @@ def _cover_text(journal: JournalSettings, issue: IssueSettings, layout, side: st
     page = fm.Page(layout)
     _, height = PAPER_SIZES_MM[layout.page_size]
     white_text = RGBColor(255, 255, 255)
-    position = issue.cover.details_position
-    before_mm = {"top": height * .08, "top_right": height * .08,
-                 "middle": height * .28, "bottom": height * .55}.get(position, height * .28)
-    align = WD_ALIGN_PARAGRAPH.RIGHT if position == "top_right" else WD_ALIGN_PARAGRAPH.CENTER
-    page.para(journal.title, size=layout.title_pt + 7, bold=True,
-              before=before_mm * 2.83, after=9, colour=white_text, align=align)
-    if issue.title:
-        page.para(issue.title, size=layout.subtitle_pt + 2, italic=True, after=8, colour=white_text, align=align)
-    page.para(f"Volume {issue.volume}  •  Issue {issue.number}  •  {issue.month} {issue.year}",
-              size=layout.body_pt + 1, after=5, colour=white_text, align=align)
+    align = WD_ALIGN_PARAGRAPH.CENTER
     if side == "front":
-        for line in (journal.publisher, journal.website, journal.email):
-            if line:
-                page.para(line, size=layout.abstract_pt, after=2, colour=white_text, align=align)
-        issn = "   ".join(x for x in (f"Print ISSN {journal.print_issn}" if journal.print_issn else "",
-                                       f"Online ISSN {journal.e_issn}" if journal.e_issn else "") if x)
-        if issn:
-            page.para(issn, size=layout.abstract_pt, before=6, colour=white_text, align=align)
+        values = {
+            "journal_name": journal.title,
+            "issue_name": issue.title,
+            "volume": f"Volume {issue.volume}",
+            "issue_number": f"Issue {issue.number}",
+            "month": issue.month,
+            "year": str(issue.year),
+            "publisher": journal.publisher,
+            "website": journal.website,
+            "email": journal.email,
+            "print_issn": f"Print ISSN {journal.print_issn}" if journal.print_issn else "",
+            "online_issn": f"Online ISSN {journal.e_issn}" if journal.e_issn else "",
+        }
+        positions = issue.cover.detail_positions
+        for position in ("top", "bottom"):
+            keys = [key for key, value in values.items()
+                    if value and positions.get(key, "hide") == position]
+            if not keys:
+                continue
+            rows = []
+            if "month" in keys and "year" in keys:
+                rows.append(("month_year", f"{values['month']} {values['year']}"))
+                keys.remove("month")
+                keys.remove("year")
+            rows.extend((key, values[key]) for key in keys)
+            first = True
+            for key, text in rows:
+                size = (layout.title_pt + 7 if key == "journal_name" else
+                        layout.subtitle_pt + 2 if key == "issue_name" else layout.abstract_pt)
+                paragraph = page.para(text, size=size,
+                                      bold=key == "journal_name", italic=key == "issue_name",
+                                      before=((height * (.06 if position == "top" else .48)) * 2.83
+                                              if first and position == "top" else
+                                              (height * .56 * 2.83 if first else 0)),
+                                      after=5, colour=white_text,
+                                      align=WD_ALIGN_PARAGRAPH.LEFT if position == "top" else WD_ALIGN_PARAGRAPH.CENTER)
+                if position == "top" and issue.cover.logo_position == "top_right":
+                    paragraph.paragraph_format.right_indent = Mm(28)
+                elif position == "top" and issue.cover.logo_position == "top_left":
+                    paragraph.paragraph_format.left_indent = Mm(28)
+                first = False
     else:
+        page.para(journal.title, size=layout.title_pt + 7, bold=True,
+                  before=height * .18 * 2.83, after=9, colour=white_text)
+        if issue.title:
+            page.para(issue.title, size=layout.subtitle_pt + 2, italic=True, after=8, colour=white_text)
+        page.para(f"Volume {issue.volume}  •  Issue {issue.number}  •  {issue.month} {issue.year}",
+                  size=layout.body_pt + 1, after=5, colour=white_text)
         if journal.aims_scope:
             page.para("Aims and Scope", size=layout.abstract_pt, bold=True,
                       before=5, after=2, colour=white_text, align=align)

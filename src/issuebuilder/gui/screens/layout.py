@@ -142,7 +142,7 @@ class LayoutScreen(QWidget):
             grid.addWidget(QLabel(label), row, (n % 2) * 2)
             grid.addWidget(self.sizes[key], row, (n % 2) * 2 + 1)
 
-        self.margins = {key: spin(15, 0, 80, 0.5, 1, " mm") for key, _ in MARGINS}
+        self.margins = {key: spin(15, 0, 80, 0.5, 1, " mm", click_only=True) for key, _ in MARGINS}
         margins = QGroupBox("Margins (mirrored: the inside margin is on the binding side)")
         margin_row = QHBoxLayout(margins)
         for key, label in MARGINS:
@@ -160,6 +160,9 @@ class LayoutScreen(QWidget):
         self.roman = QCheckBox("Front matter in roman numerals (i, ii, iii)")
         self.first_arabic = int_spin(1, 1, 9999)
         self.blank_text = QCheckBox("Print 'This page intentionally left blank' on blank pages")
+        self.restore_headers_button = QPushButton("Restore header defaults")
+        self.restore_headers_button.setToolTip("Restore the default headers, citation and page-number settings.")
+        self.restore_headers_button.clicked.connect(self.reset_headers)
         header_form.addRow(self.header_on)
         header_form.addRow("Left pages show", self.header_left)
         header_form.addRow("Right pages show", self.header_right)
@@ -169,6 +172,7 @@ class LayoutScreen(QWidget):
         header_form.addRow(self.roman)
         header_form.addRow("First article starts at page", self.first_arabic)
         header_form.addRow(self.blank_text)
+        header_form.addRow(self.restore_headers_button)
 
         parts = QGroupBox("Parts of the issue and the side each starts on")
         parts_grid = QGridLayout(parts)
@@ -517,3 +521,16 @@ class LayoutScreen(QWidget):
         self.show_settings(settings.layout)
         self.state.data_changed.emit()
         info(self, "Defaults restored", f"Default type sizes and margins for {size} have been restored and saved.")
+
+    def reset_headers(self) -> None:
+        defaults = LayoutSettings()
+        self.header_on.setChecked(defaults.header_on)
+        set_combo(self.header_left, defaults.header_left)
+        set_combo(self.header_right, defaults.header_right)
+        self.header_first.setChecked(defaults.header_first_page)
+        self.citation.setChecked(defaults.citation_line)
+        set_combo(self.number_position, defaults.number_position)
+        self.roman.setChecked(defaults.roman_front_matter)
+        self.first_arabic.setValue(defaults.first_arabic_page)
+        self.blank_text.setChecked(defaults.blank_page_text)
+        self._mark_dirty()
