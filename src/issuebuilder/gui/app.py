@@ -145,7 +145,7 @@ class MainWindow(QMainWindow):
             self.tabs.addTab(screen, title)
         self.setCentralWidget(self.tabs)
         self.statusBar().showMessage("Ready")
-        self.setSizeGripEnabled(True)
+        self.statusBar().setSizeGripEnabled(True)
         self.build_menus()
         self.state.journal_changed.connect(self.refresh_issue_list)
         self.state.issue_changed.connect(self.refresh_issue_list)
