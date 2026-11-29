@@ -273,7 +273,22 @@ class BooksScreen(QWidget):
     def remove_chapter(self):
         row=self.chapter_table.currentRow()
         if row<0 or not self.folder:return
-        ident=self.chapter_table.item(row,4).text(); book=self.folder.load(); book.chapters=[ch for ch in book.chapters if ch.id!=ident]; self.folder.save(book); self.load_book()
+        id_item = self.chapter_table.item(row, 4)
+        if id_item is None:
+            return
+        ident = id_item.text()
+        book = self.folder.load()
+        before = len(book.chapters)
+        book.chapters = [chapter for chapter in book.chapters if chapter.id != ident]
+        if len(book.chapters) == before:
+            return
+        self.folder.save(book)
+        # Remove only this row. Rebuilding every chapter item on each click is
+        # unnecessary and can stress Qt's item ownership when clearing a long list.
+        self.chapter_table.removeRow(row)
+        if self.chapter_table.rowCount():
+            self.chapter_table.setCurrentCell(min(row, self.chapter_table.rowCount() - 1), 1)
+        self.status.setText(f"{len(book.chapters)} chapter(s)")
 
     def move_chapter(self,step):
         row=self.chapter_table.currentRow(); target=row+step

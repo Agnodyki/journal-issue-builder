@@ -666,11 +666,20 @@ class CoverPrintScreen(QWidget):
             rows = []
             issue_keys = [key for key in ("volume", "issue_number", "month", "year") if key in keys]
             if self.issue_details_one_line.isChecked() and issue_keys:
-                metadata = " • ".join(
-                    (f"Volume {settings.volume}" if key == "volume" else
-                     f"Issue {settings.number}" if key == "issue_number" else details[key])
-                    for key in issue_keys
-                )
+                metadata_parts = []
+                has_month_and_year = "month" in issue_keys and "year" in issue_keys
+                for key in issue_keys:
+                    if key == "year" and has_month_and_year:
+                        continue
+                    if key == "month" and has_month_and_year:
+                        metadata_parts.append(f"{details['month']} {details['year']}")
+                    elif key == "volume":
+                        metadata_parts.append(f"Volume {settings.volume}")
+                    elif key == "issue_number":
+                        metadata_parts.append(f"Issue {settings.number}")
+                    else:
+                        metadata_parts.append(details[key])
+                metadata = " • ".join(metadata_parts)
                 first_meta = min(keys.index(key) for key in issue_keys)
                 rows.extend((key, details[key]) for key in keys[:first_meta])
                 rows.append(("issue_metadata", metadata))

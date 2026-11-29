@@ -43,9 +43,10 @@ def check_pdf(path: Path) -> PdfReport:
     for line in lines:
         words = [word for word in line.text.split() if not word.isdigit()]
         page_word_counts[line.page] += len(words)
-    # A repeated running head or page number alone does not make a scanned
-    # article page searchable. Flag sparse pages for per-PDF OCR review.
-    report.pages_without_text = [index for index in range(report.pages) if page_word_counts[index] < 8]
+    # A very short running head or page number alone does not make a scanned
+    # article page searchable. Avoid marking normal title pages with a title
+    # and author line as scans, while still flagging empty/sparse image pages.
+    report.pages_without_text = [index for index in range(report.pages) if page_word_counts[index] < 4]
     report.requires_ocr = bool(report.pages_without_text)
     if not lines or not any(page_word_counts.values()):
         report.ok = False

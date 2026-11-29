@@ -16,7 +16,8 @@ def test_unmapped_glyphs_only_suppress_affected_metadata(monkeypatch, tmp_path):
     assert report.suggestions["title"] == ""
     assert report.suggestions["authors"] == ["Author Name"]
     assert report.warnings == [
-        "Some PDF text has an unreadable character mapping. Check the suggested title, authors and abstract."
+        "Some PDF pages have no text layer (pages 2); OCR is recommended.",
+        "Some PDF text has an unreadable character mapping. Check the suggested title, authors and abstract.",
     ]
 
 
