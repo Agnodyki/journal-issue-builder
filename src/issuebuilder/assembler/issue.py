@@ -152,6 +152,8 @@ def make_plan(journal_folder: JournalFolder, issue_folder: IssueFolder,
         a = placement.article
         a.start_page, a.end_page = placement.first_number, placement.last_number
         issue_folder.save_article(a)
+    settings.pages_up_to_date = True
+    issue_folder.save(settings)
     return plan
 
 

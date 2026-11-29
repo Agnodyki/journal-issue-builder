@@ -28,14 +28,14 @@ APP_NAME = "Journal Issue Builder"
 APP_STYLESHEET = """
 QWidget { color: #1f2937; font-size: 10pt; }
 QMainWindow, QDialog { background: #f3f6fb; }
-QToolBar { background: #ffffff; border: 0; border-bottom: 1px solid #dbe3ef; spacing: 10px; padding: 8px 12px; }
+QToolBar { background: #ffffff; border: 0; border-bottom: 1px solid #dbe3ef; spacing: 10px; padding: 6px 10px; }
 QMenuBar { background: #ffffff; border-bottom: 1px solid #e2e8f0; padding: 3px 8px; }
 QMenuBar::item { padding: 6px 10px; border-radius: 6px; }
 QMenuBar::item:selected, QMenu::item:selected { background: #e8efff; color: #1d4ed8; }
 QMenu { background: #ffffff; border: 1px solid #dbe3ef; padding: 6px; }
 QMenu::item { padding: 7px 28px 7px 12px; border-radius: 5px; }
 QTabWidget::pane { background: #f3f6fb; border: 0; }
-QTabBar::tab { background: #e9eef6; color: #475569; padding: 10px 14px; margin-right: 4px; border-top-left-radius: 9px; border-top-right-radius: 9px; }
+QTabBar::tab { background: #e9eef6; color: #475569; padding: 7px 12px; margin-right: 4px; border-top-left-radius: 9px; border-top-right-radius: 9px; }
 QTabBar::tab:selected { background: #ffffff; color: #1d4ed8; font-weight: 600; }
 QGroupBox { background: #ffffff; border: 1px solid #dce4ef; border-radius: 11px; margin-top: 14px; padding: 14px 10px 10px 10px; font-weight: 600; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; color: #334155; }
@@ -44,6 +44,24 @@ QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QTabl
 }
 QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
   border: 1px solid #3b82f6;
+}
+QComboBox::drop-down {
+  subcontrol-origin: padding;
+  subcontrol-position: top right;
+  width: 26px;
+  border-left: 1px solid #cbd5e1;
+  border-top-right-radius: 7px;
+  border-bottom-right-radius: 7px;
+}
+QComboBox::down-arrow { width: 10px; height: 10px; }
+QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
+  subcontrol-origin: padding;
+  width: 22px;
+  border-left: 1px solid #cbd5e1;
+}
+QSpinBox::up-arrow, QSpinBox::down-arrow, QDoubleSpinBox::up-arrow, QDoubleSpinBox::down-arrow {
+  width: 10px;
+  height: 10px;
 }
 QPushButton { background: #e9eff8; border: 1px solid #d2dce9; border-radius: 8px; padding: 8px 13px; color: #24364b; }
 QPushButton:hover { background: #dce8f8; border-color: #a9c4e8; }
@@ -96,7 +114,18 @@ class MainWindow(QMainWindow):
         bar_layout.addWidget(QLabel("Issue:"))
         bar_layout.addWidget(self.issue_box)
         bar_layout.addWidget(new_issue)
-        toolbar.addWidget(bar)
+        self.issue_bar = bar
+        toolbar.addWidget(self.issue_bar)
+
+        self.book_label = QLabel("")
+        self.book_bar = QWidget()
+        book_layout = QHBoxLayout(self.book_bar)
+        book_layout.setContentsMargins(6, 2, 6, 2)
+        book_layout.addWidget(QLabel("Book:"))
+        book_layout.addWidget(self.book_label)
+        book_layout.addStretch()
+        self.book_bar.setVisible(False)
+        toolbar.addWidget(self.book_bar)
 
         self.tabs = QTabWidget()
         self.screens = [
@@ -116,6 +145,11 @@ class MainWindow(QMainWindow):
         self.build_menus()
         self.state.journal_changed.connect(self.refresh_issue_list)
         self.state.issue_changed.connect(self.refresh_issue_list)
+        self.state.message.connect(lambda text: self.statusBar().showMessage(text, 8000))
+
+        self.tabs.currentChanged.connect(self._tab_changed)
+        books_screen = self.screens[-1][1]
+        books_screen.book_changed.connect(self._book_changed)
 
     def build_menus(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
@@ -195,6 +229,15 @@ class MainWindow(QMainWindow):
             self.issue_box.addItem(issue.load().label, str(issue.path))
             if current is not None and issue.path == current:
                 self.issue_box.setCurrentIndex(self.issue_box.count() - 1)
+
+    def _book_changed(self, title: str) -> None:
+        self.book_label.setText(title or "(no book selected)")
+
+    def _tab_changed(self, index: int) -> None:
+        title = self.tabs.tabText(index)
+        on_books = title == "Book Publishing"
+        self.issue_bar.setVisible(not on_books)
+        self.book_bar.setVisible(on_books)
 
     def issue_chosen(self) -> None:
         path = self.issue_box.currentData()

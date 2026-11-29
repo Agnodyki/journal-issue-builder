@@ -27,15 +27,37 @@ def analyze_word(path: Path) -> tuple[list[Block], list[str], float]:
 
 def split_names(text: str) -> list[tuple[str, str]]:
     """'A. Smith1, B. Rao2* and C. Nair' -> [(name, markers), ...]."""
+    def _normalise_name(name: str) -> str:
+        # Strip common honorifics/titles. The app stores authors as plain names.
+        name = re.sub(r"^(dr|prof|mr|ms|mrs)\.?\s+", "", name, flags=re.I)
+        # Remove stray punctuation fragments such as "Dr. . Name".
+        name = re.sub(r"\s*\.\s*\.\s*", ". ", name)
+        name = re.sub(r"\s+\.\s+", " ", name)
+        name = re.sub(r"\s+", " ", name)
+        return name.strip(" \t")
+
+    def _looks_like_role_or_affiliation(name: str) -> bool:
+        # Avoid treating job titles or affiliations as authors when a byline
+        # is written like "A. Author and Assistant Professor of X".
+        text = name.strip().lower()
+        if not text:
+            return False
+        if re.search(r"\b(professor|lecturer|reader|principal|hod|head|chair)\b", text):
+            return True
+        if re.search(r"\b(department|university|college|institute|school|centre|center|faculty)\b", text):
+            return True
+        return False
+
     parts = re.split(r",|;|\band\b|&", text)
     names = []
     for part in parts:
         markers = "".join(MARKER.findall(part))
         name = MARKER.sub("", part).strip(" .\t")
+        name = _normalise_name(name)
         # Keep initials' full stops: put back a final '.' after a single letter.
         if re.search(r"\b[A-Z]$", name):
             name += "."
-        if name:
+        if name and not _looks_like_role_or_affiliation(name):
             names.append((name, markers))
     return names
 

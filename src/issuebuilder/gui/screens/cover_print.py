@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+                               QLineEdit, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from ...cover.spine import fits_on_sheet, wrap_size
 from ...cover.wrap import physical
@@ -22,40 +22,60 @@ class ImagePicker(QWidget):
         self.on_change = on_change
         self.image_path = None
         self.background = "#17324d"
-        self.preview = QLabel("Create in software")
-        self.preview.setFixedSize(150, 205)
+        self.preview = QLabel("")
+        self.preview.setFixedSize(220, 300)
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setWordWrap(True)
         self.preview.setStyleSheet("border: 1px solid #aaa;")
-        self.preview_text = QLabel(self.preview)
-        self.preview_text.setGeometry(0, 0, 150, 205)
-        self.preview_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview_text.setWordWrap(True)
-        self.preview_text.setStyleSheet("color: white; font-weight: bold; background: transparent;")
+        self.caption = QLabel("")
+        self.caption.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.caption.setStyleSheet("color: #475569; font-weight: 600;")
         self.source = combo([("generated", "Create in software"), ("image", "Use an image")])
         self.source.currentIndexChanged.connect(self._source_changed)
-        choose = QPushButton(f"Choose {title}…")
+        choose = QPushButton(f"Choose {title} image…")
         choose.clicked.connect(lambda: self.on_change(True))
-        clear = QPushButton("Use generated")
+        clear = QPushButton("Remove image")
         clear.clicked.connect(lambda: self.on_change(False))
         self.pattern = combo([("solid", "Solid color"), ("diagonal", "Diagonal stripes"),
                               ("dots", "Dots"), ("grid", "Grid")])
         self.pattern.currentIndexChanged.connect(lambda _: self.show_image(self.image_path))
-        self.color_button = QPushButton("Choose background color…")
+        self.color_button = QPushButton("Choose…")
         self.color_button.clicked.connect(self.choose_color)
+
+        generated = QWidget()
+        gen_form = QFormLayout(generated)
+        gen_form.setContentsMargins(0, 0, 0, 0)
+        gen_form.addRow("Pattern", self.pattern)
+        gen_form.addRow("Background colour", self.color_button)
+
+        image_controls = QWidget()
+        img_layout = QVBoxLayout(image_controls)
+        img_layout.setContentsMargins(0, 0, 0, 0)
+        img_layout.addWidget(choose)
+        img_layout.addWidget(clear)
+        img_layout.addStretch()
+
+        self.controls = QStackedWidget()
+        self.controls.addWidget(generated)
+        self.controls.addWidget(image_controls)
+
+        preview_col = QVBoxLayout()
+        preview_col.setContentsMargins(0, 0, 0, 0)
+        preview_col.addWidget(self.preview)
+        preview_col.addWidget(self.caption)
+
         buttons = QVBoxLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
         buttons.addWidget(self.source)
-        buttons.addWidget(choose)
-        buttons.addWidget(clear)
-        buttons.addWidget(self.pattern)
-        buttons.addWidget(self.color_button)
+        buttons.addWidget(self.controls)
         buttons.addStretch()
+
         row = QHBoxLayout(self)
-        row.addWidget(self.preview)
-        row.addLayout(buttons)
-        row.addStretch()
+        row.addLayout(preview_col)
+        row.addLayout(buttons, 1)
 
     def _source_changed(self, _):
+        self.controls.setCurrentIndex(0 if self.source.currentData() == "generated" else 1)
         if self.source.currentData() == "generated" and self.image_path:
             self.on_change(False)
         elif self.source.currentData() == "image" and not self.image_path:
@@ -76,43 +96,40 @@ class ImagePicker(QWidget):
         self.source.blockSignals(True)
         self.source.setCurrentIndex(1 if path else 0)
         self.source.blockSignals(False)
+        self.controls.setCurrentIndex(0 if self.source.currentData() == "generated" else 1)
         self.show_image(path)
 
     def show_image(self, path: Path | None) -> None:
         self.image_path = path
         if path is not None and path.is_file():
-            self.preview.setPixmap(QPixmap(str(path)).scaled(146, 201, Qt.AspectRatioMode.KeepAspectRatio,
+            self.preview.setPixmap(QPixmap(str(path)).scaled(self.preview.width() - 4, self.preview.height() - 4,
+                                                             Qt.AspectRatioMode.KeepAspectRatio,
                                                              Qt.TransformationMode.SmoothTransformation))
-            self.preview_text.hide()
-            self.pattern.setVisible(False)
-            self.color_button.setVisible(False)
+            self.caption.setText("Image")
         else:
             label = {"solid": "Solid color", "diagonal": "Diagonal stripes", "dots": "Dot pattern",
                      "grid": "Grid pattern"}.get(self.pattern.currentData(), "Solid color")
-            art = QPixmap(150, 205)
+            art = QPixmap(self.preview.width(), self.preview.height())
             art.fill(QColor(self.background))
             painter = QPainter(art)
             painter.setPen(QPen(QColor(255, 255, 255, 90), 2))
             pattern = self.pattern.currentData()
             if pattern == "diagonal":
-                for x in range(-205, 200, 18):
-                    painter.drawLine(x, 205, x + 205, 0)
+                for x in range(-self.preview.height(), self.preview.width(), 18):
+                    painter.drawLine(x, self.preview.height(), x + self.preview.height(), 0)
             elif pattern == "dots":
                 painter.setBrush(QColor(255, 255, 255, 100))
-                for x in range(8, 150, 14):
-                    for y in range(8, 205, 14):
+                for x in range(10, self.preview.width(), 16):
+                    for y in range(10, self.preview.height(), 16):
                         painter.drawEllipse(x, y, 3, 3)
             elif pattern == "grid":
-                for x in range(0, 150, 14):
-                    painter.drawLine(x, 0, x, 205)
-                for y in range(0, 205, 14):
-                    painter.drawLine(0, y, 150, y)
+                for x in range(0, self.preview.width(), 16):
+                    painter.drawLine(x, 0, x, self.preview.height())
+                for y in range(0, self.preview.height(), 16):
+                    painter.drawLine(0, y, self.preview.width(), y)
             painter.end()
             self.preview.setPixmap(art)
-            self.preview_text.setText(f"{label}\n\nJournal name\nIssue details")
-            self.preview_text.show()
-            self.pattern.setVisible(True)
-            self.color_button.setVisible(True)
+            self.caption.setText(label)
 
 
 class CoverPrintScreen(QWidget):
@@ -121,18 +138,29 @@ class CoverPrintScreen(QWidget):
         self.state = state
 
         cover = QGroupBox("Cover")
-        cover_form = QFormLayout(cover)
+        cover_layout = QVBoxLayout(cover)
         self.front = ImagePicker("front cover", lambda pick: self.pick_image("front_image", pick))
         self.back = ImagePicker("back cover", lambda pick: self.pick_image("back_image", pick))
+        self.wrap_preview = QLabel("")
+        self.wrap_preview.setMinimumHeight(150)
+        self.wrap_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.wrap_preview.setStyleSheet("border: 1px solid #dce4ef; background: #ffffff;")
         self.spine_text = QLineEdit()
         self.spine_text.setPlaceholderText("Automatic: short title • volume, issue • year")
         self.offprint_line = QCheckBox("Offprints: add an 'OFFPRINT' band with the author names on the cover")
-        cover_form.addRow(note("Choose an image or create each cover in software with a solid color or pattern. "
-                               "Journal and issue details are printed over both generated and image covers."))
-        cover_form.addRow("Front cover", self.front)
-        cover_form.addRow("Back cover", self.back)
+        cover_layout.addWidget(note(
+            "Choose an image or create each cover in software with a solid colour or pattern. "
+            "Journal and issue details are printed over both generated and image covers."
+        ))
+        pickers = QHBoxLayout()
+        pickers.addWidget(self.front)
+        pickers.addWidget(self.back)
+        cover_layout.addLayout(pickers)
+        cover_layout.addWidget(self.wrap_preview)
+        cover_form = QFormLayout()
         cover_form.addRow("Spine text", self.spine_text)
         cover_form.addRow(self.offprint_line)
+        cover_layout.addLayout(cover_form)
 
         printing = QGroupBox("Printing")
         form = QFormLayout(printing)
@@ -268,6 +296,7 @@ class CoverPrintScreen(QWidget):
             return
         self.state.issue.save(self.collect())
         self.state.data_changed.emit()
+        self.state.message.emit("Cover and print settings saved")
         info(self, "Saved", "Cover and print settings saved.")
 
     def calculate(self) -> None:
@@ -282,6 +311,37 @@ class CoverPrintScreen(QWidget):
         if not wrap.spine_text_allowed:
             text += " Spine too thin for text: it will be left blank."
         self.result.setText(text)
+        self._update_wrap_preview(wrap, s.printing.binding_mode)
+
+    def _update_wrap_preview(self, wrap, binding_mode: str) -> None:
+        if binding_mode != GLUE:
+            self.wrap_preview.setPixmap(QPixmap())
+            self.wrap_preview.setText("Glue binding wrap preview appears here.")
+            return
+        width, height = 540, 140
+        pixmap = QPixmap(width, height)
+        pixmap.fill(QColor("#ffffff"))
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        margin = 10
+        usable = width - 2 * margin
+        spine_px = max(14, min(int(usable * 0.15), int(wrap.spine_mm * 2)))
+        side_px = (usable - spine_px) // 2
+        back_rect = (margin, margin, side_px, height - 2 * margin)
+        spine_rect = (margin + side_px, margin, spine_px, height - 2 * margin)
+        front_rect = (margin + side_px + spine_px, margin, side_px, height - 2 * margin)
+        painter.fillRect(*back_rect, QColor(self.back.background))
+        painter.fillRect(*spine_rect, QColor("#e2e8f0"))
+        painter.fillRect(*front_rect, QColor(self.front.background))
+        painter.setPen(QPen(QColor("#94a3b8"), 1))
+        painter.drawRect(*back_rect)
+        painter.drawRect(*spine_rect)
+        painter.drawRect(*front_rect)
+        painter.setPen(QPen(QColor("#0f172a"), 1))
+        painter.drawText(margin + 8, height - 18, f"Back   |   Spine {wrap.spine_mm:g} mm   |   Front")
+        painter.end()
+        self.wrap_preview.setPixmap(pixmap)
+        self.wrap_preview.setText("")
 
     def pick_image(self, field: str, pick: bool) -> None:
         issue = self.state.issue

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFontComboBox, QFormLayout, QGridLayout, QGroupBox,
-                               QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+                               QHBoxLayout, QLabel, QPushButton, QScrollArea, QTabWidget, QTextEdit,
+                               QVBoxLayout, QWidget)
 
 from ...settings.models import ANY, LEFT, RIGHT, LayoutSettings
 from ...settings.script_fonts import SUPPORTED_SCRIPTS, import_user_font
@@ -49,6 +50,7 @@ class LayoutScreen(QWidget):
     def __init__(self, state: AppState):
         super().__init__()
         self.state = state
+        self._dirty = False
         self.page_size = combo([("A5", "A5 (148 × 210 mm)"), ("A4", "A4 (210 × 297 mm)")])
         self.body_font = font_box("Liberation Serif")
         self.heading_font = font_box("Liberation Sans")
@@ -85,6 +87,12 @@ class LayoutScreen(QWidget):
         page_form.addRow(note("Fonts must be installed on this computer. Liberation fonts come with "
                               "LibreOffice. Add a local OTF/TTF font and map it to its script here. "
                               "Manjari is included with the Linux installer."))
+
+        self.preview = QTextEdit()
+        self.preview.setReadOnly(True)
+        self.preview.setFixedHeight(150)
+        self.preview.setStyleSheet("background: #ffffff;")
+        page_form.addRow("Preview", self.preview)
 
         self.sizes = {key: spin(8, 5, 40, 0.5, 1, " pt", click_only=True) for key, _ in SIZES}
         sizes = QGroupBox("Type sizes")
@@ -147,23 +155,80 @@ class LayoutScreen(QWidget):
         save.setDefault(True)
         save.clicked.connect(self.save)
 
-        inner = QWidget()
-        inner_layout = QVBoxLayout(inner)
-        for box in (page, sizes, margins, headers, parts):
-            inner_layout.addWidget(box)
-        inner_layout.addStretch()
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(inner)
+        self.dirty = QLabel("")
+        self.dirty.setStyleSheet("color: #b45309; font-weight: 600;")
+
+        def scroll_tab(*boxes: QWidget) -> QScrollArea:
+            inner = QWidget()
+            inner_layout = QVBoxLayout(inner)
+            for box in boxes:
+                inner_layout.addWidget(box)
+            inner_layout.addStretch()
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(inner)
+            return scroll
+
+        tabs = QTabWidget()
+        tabs.addTab(scroll_tab(page), "Page and fonts")
+        tabs.addTab(scroll_tab(sizes), "Type sizes")
+        tabs.addTab(scroll_tab(margins), "Margins")
+        tabs.addTab(scroll_tab(headers), "Headers")
+        tabs.addTab(scroll_tab(parts), "Page parts")
         bottom = QHBoxLayout()
+        bottom.addWidget(self.dirty)
         bottom.addWidget(note("Layout settings belong to the open issue. Articles are laid out again on the next "
                               "preview or export."), 1)
         bottom.addWidget(save)
         layout = QVBoxLayout(self)
-        layout.addWidget(scroll)
+        layout.addWidget(tabs)
         layout.addLayout(bottom)
 
+        for widget in (
+            self.page_size, self.font_profile, self.body_font, self.heading_font, self.indic_font,
+            self.header_on, self.header_first, self.citation, self.roman, self.blank_text,
+        ):
+            try:
+                widget.currentIndexChanged.connect(self._mark_dirty)
+            except AttributeError:
+                widget.toggled.connect(self._mark_dirty)
+        for widget in list(self.sizes.values()) + list(self.margins.values()):
+            widget.valueChanged.connect(self._mark_dirty)
+        self.first_arabic.valueChanged.connect(self._mark_dirty)
+        self.number_position.currentIndexChanged.connect(self._mark_dirty)
+        self.header_left.currentIndexChanged.connect(self._mark_dirty)
+        self.header_right.currentIndexChanged.connect(self._mark_dirty)
+        for box in self.part_on.values():
+            box.toggled.connect(self._mark_dirty)
+        for box in self.part_side.values():
+            box.currentIndexChanged.connect(self._mark_dirty)
+
+        for widget in (self.page_size, self.body_font, self.heading_font, self.indic_font):
+            widget.currentIndexChanged.connect(self.update_preview)
+        for widget in self.sizes.values():
+            widget.valueChanged.connect(self.update_preview)
+
         state.issue_changed.connect(self.load)
+
+    def _mark_dirty(self, *_args) -> None:
+        self._dirty = True
+        self.dirty.setText("Unsaved changes")
+
+    def update_preview(self, *_args) -> None:
+        try:
+            body_font = self.body_font.currentText().strip() or "Serif"
+            heading_font = self.heading_font.currentText().strip() or body_font
+            body_pt = self.sizes["body_pt"].value()
+            h1_pt = self.sizes["h1_pt"].value()
+        except Exception:
+            return
+        html = (
+            f"<div style='font-family:{heading_font}; font-size:{h1_pt}pt; font-weight:600'>Sample Heading</div>"
+            f"<div style='font-family:{body_font}; font-size:{body_pt}pt'>"
+            "Sample body text shows the chosen fonts and sizes. "
+            "This is only a preview; final layout is produced by LibreOffice.</div>"
+        )
+        self.preview.setHtml(html)
 
     def show_settings(self, l: LayoutSettings) -> None:
         set_combo(self.page_size, l.page_size)
@@ -191,6 +256,9 @@ class LayoutScreen(QWidget):
             box.setChecked(bool(l.parts_on.get(key, False)))
         for key, box in self.part_side.items():
             set_combo(box, l.starts_on.get(key, RIGHT))
+        self._dirty = False
+        self.dirty.setText("")
+        self.update_preview()
 
     def apply_font_profile(self) -> None:
         profile = FONT_PROFILES.get(self.font_profile.currentData())
@@ -274,8 +342,12 @@ class LayoutScreen(QWidget):
             info(self, "Page numbers", "Articles start on right-hand pages, which carry odd numbers. "
                                        "An even first page number will put odd numbers on left pages.")
         s.layout = new
+        s.pages_up_to_date = False
         self.state.issue.save(s)
         self.state.data_changed.emit()
+        self.state.message.emit("Layout saved")
+        self._dirty = False
+        self.dirty.setText("")
         info(self, "Saved", "Layout saved.")
 
     def reset_profile(self) -> None:
