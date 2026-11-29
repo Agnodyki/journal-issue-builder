@@ -74,7 +74,8 @@ def text_width_mm(layout: LayoutSettings) -> float:
 
 def fit_content_to_page(document, page_width_mm: float, page_height_mm: float,
                         margin_top_mm: float, margin_bottom_mm: float,
-                        margin_inside_mm: float, margin_outside_mm: float) -> None:
+                        margin_inside_mm: float, margin_outside_mm: float,
+                        source_scale: float = 1.0) -> None:
     """Fit inline and floating Word objects, plus tables, to the text area."""
     max_width_mm = page_width_mm - margin_inside_mm - margin_outside_mm
     max_height_mm = page_height_mm - margin_top_mm - margin_bottom_mm
@@ -85,7 +86,7 @@ def fit_content_to_page(document, page_width_mm: float, page_height_mm: float,
     for shape in document.inline_shapes:
         try:
             if shape.width and shape.height:
-                ratio = min(1.0, max_width / shape.width, max_height / shape.height)
+                ratio = min(source_scale, max_width / shape.width, max_height / shape.height)
             else:
                 ratio = 1.0
             if ratio < 1.0:
@@ -112,7 +113,7 @@ def fit_content_to_page(document, page_width_mm: float, page_height_mm: float,
             if cx <= 0 or cy <= 0:
                 continue
             max_w_emu, max_h_emu = int(max_width), int(max_height)
-            ratio = min(1.0, max_w_emu / cx, max_h_emu / cy)
+            ratio = min(source_scale, max_w_emu / cx, max_h_emu / cy)
             if ratio < 1.0:
                 cx, cy = max(1, int(cx * ratio)), max(1, int(cy * ratio))
                 extent.set("cx", str(cx)); extent.set("cy", str(cy))
@@ -164,11 +165,30 @@ def fit_content_to_page(document, page_width_mm: float, page_height_mm: float,
             cell.set(qn("w:w"), "0")
 
 
-def fit_images_and_tables(document, layout: LayoutSettings) -> None:
+def fit_images_and_tables(document, layout: LayoutSettings, source_scale: float = 1.0) -> None:
     """Journal-layout wrapper for the shared Word content fitting pass."""
     width, height = PAPER_SIZES_MM[layout.page_size]
     fit_content_to_page(document, width, height, layout.margin_top, layout.margin_bottom,
-                        layout.margin_inside, layout.margin_outside)
+                        layout.margin_inside, layout.margin_outside, source_scale)
+
+
+def preserve_structured_alignment(paragraph) -> bool:
+    """Keep short headings, verse, options and manually arranged lines intact."""
+    text = (paragraph.text or "").strip()
+    if not text:
+        return True
+    try:
+        style = paragraph.style.name.casefold()
+    except (AttributeError, KeyError):
+        style = ""
+    if any(word in style for word in ("poem", "verse", "list", "heading", "title", "subtitle")):
+        return True
+    if "\t" in text or paragraph._p.xpath(".//w:br | .//w:cr"):
+        return True
+    ppr = paragraph._p.pPr
+    if ppr is not None and ppr.find(qn("w:numPr")) is not None:
+        return True
+    return len(text) <= 80
 
 
 # --------------------------------------------------------------------------- fonts
@@ -284,6 +304,8 @@ def restyle(document, article: Article, layout: LayoutSettings) -> None:
 
     labels = {b.i: b.label for b in article.blocks}
     paragraphs = document.paragraphs
+    alignments = {"left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER,
+                  "right": WD_ALIGN_PARAGRAPH.RIGHT, "justify": WD_ALIGN_PARAGRAPH.JUSTIFY}
 
     # Remove ignored paragraphs and empty spacing paragraphs, from the end so
     # the indexes of the earlier ones stay valid.
@@ -297,19 +319,21 @@ def restyle(document, article: Article, layout: LayoutSettings) -> None:
     last_front = None
     for index, p in kept:
         label = labels.get(index, "body")
+        original_alignment = p.alignment
+        structured = preserve_structured_alignment(p)
         _remove_page_breaks(p)
         fmt = p.paragraph_format
-        fmt.first_line_indent = None
-        fmt.left_indent = None
-        fmt.right_indent = None
-        fmt.space_before = Pt(0)
-        fmt.space_after = Pt(0)
-        fmt.line_spacing_rule = WD_LINE_SPACING.SINGLE
-        alignments = {"left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER,
-                      "right": WD_ALIGN_PARAGRAPH.RIGHT, "justify": WD_ALIGN_PARAGRAPH.JUSTIFY}
+        if not structured:
+            fmt.first_line_indent = None
+            fmt.left_indent = None
+            fmt.right_indent = None
+            fmt.space_before = Pt(0)
+            fmt.space_after = Pt(0)
+            fmt.line_spacing_rule = WD_LINE_SPACING.SINGLE
         size, font, bold, italic = layout.body_pt, body, None, None
         align = alignments.get(layout.paragraph_alignment, WD_ALIGN_PARAGRAPH.JUSTIFY)
-        fmt.space_after = Pt(layout.paragraph_space_after_pt)
+        if not structured:
+            fmt.space_after = Pt(layout.paragraph_space_after_pt)
 
         if label == "title":
             size, font, bold, align = layout.title_pt, body, True, WD_ALIGN_PARAGRAPH.CENTER
@@ -347,14 +371,20 @@ def restyle(document, article: Article, layout: LayoutSettings) -> None:
         elif label == "other":
             size = layout.abstract_pt
         else:  # body
-            fmt.first_line_indent = Mm(5)
+            if not structured:
+                fmt.first_line_indent = Mm(5)
+
+        if label in ("body", "other") and structured:
+            align = original_alignment if original_alignment in (
+                WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT
+            ) else WD_ALIGN_PARAGRAPH.LEFT
 
         if _has_content_other_than_text(p):
             # Pictures and equations: exact line spacing would cut them off.
             fmt.first_line_indent = None
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             continue
-        if label in ("body", "other"):
+        if label in ("body", "other") and not structured:
             # Body lines on a fixed grid (11 on 14 pt by default, section 7.1).
             fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
             fmt.line_spacing = Pt(layout.line_pt * (size / layout.body_pt))
@@ -475,15 +505,30 @@ def align_body_paragraphs(document, article: Article, layout: LayoutSettings) ->
             if labels.get(index) == "references":
                 paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
             continue
-        paragraph.alignment = selected
-        paragraph.paragraph_format.space_after = Pt(layout.paragraph_space_after_pt)
+        if preserve_structured_alignment(paragraph):
+            if paragraph.alignment not in (WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.CENTER,
+                                           WD_ALIGN_PARAGRAPH.RIGHT):
+                paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        else:
+            paragraph.alignment = selected
+        if not preserve_structured_alignment(paragraph):
+            paragraph.paragraph_format.space_after = Pt(layout.paragraph_space_after_pt)
 
 
 def prepare_word(source: Path, target: Path, article: Article, layout: LayoutSettings) -> Path:
     """Write the laid-out Word copy that LibreOffice turns into the article PDF."""
     document = Document(str(source))
+    target_width, target_height = PAPER_SIZES_MM[layout.page_size]
+    first_section = document.sections[0] if document.sections else None
+    source_scale = 1.0
+    if first_section and first_section.page_width and first_section.page_height:
+        source_width, source_height = first_section.page_width.mm, first_section.page_height.mm
+        if source_width > source_height:
+            target_width, target_height = target_height, target_width
+        if source_width > 0 and source_height > 0:
+            source_scale = min(1.0, target_width / source_width, target_height / source_height)
     setup_pages(document, layout)
-    fit_images_and_tables(document, layout)
+    fit_images_and_tables(document, layout, source_scale)
     if article.mode == MODE_JOURNAL or layout.enforce_journal_typography:
         restyle(document, apply_reviewed_blocks(document, article), layout)
     else:

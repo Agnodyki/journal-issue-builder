@@ -6,9 +6,13 @@ from .. import __version__
 
 
 RELEASES = [
+    ("0.7.3", "Word image scaling and paragraph layout fixes",
+     "Scaled inline and floating Word images and text boxes in proportion to the source and output page sizes, "
+     "preserving aspect ratios and margins. Preserved verse, short headings, lists, quiz choices and manually "
+     "arranged text when applying book and journal paragraph alignment. Rebuilds cached journal layouts with these rules."),
     ("0.7.1", "Book pagination and Word layout refinements",
-     "Improved proportional scaling and page placement for Word images and text boxes; added book and journal "
-     "paragraph alignment and spacing controls; added chapter page references, Roman-numbered front matter, "
+     "Scaled Word images and text boxes in proportion to page size and kept them within margins; added book and journal "
+     "paragraph alignment and spacing controls while preserving verse, lists and short headings; added chapter page references, Roman-numbered front matter, "
      "Arabic chapter numbers and alternating book/chapter running heads, with controls for visibility and number placement; "
      "and ensured journal Contents pages show a footer number."),
     ("0.7.0", "Book page setup and typography",

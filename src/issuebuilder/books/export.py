@@ -178,10 +178,17 @@ def _style_word_chapter(source: Path, output: Path, book: Book) -> Path:
     from docx.oxml.ns import qn
     from docx.shared import Mm, Pt
     from docx.text.paragraph import Paragraph
-    from ..builder.word_layout import fit_content_to_page
+    from ..builder.word_layout import fit_content_to_page, preserve_structured_alignment
 
     doc = Document(source)
     width, height = trim_size_mm(book.trim_size)
+    first_section = doc.sections[0] if doc.sections else None
+    source_scale = 1.0
+    if first_section and first_section.page_width and first_section.page_height:
+        source_width, source_height = first_section.page_width.mm, first_section.page_height.mm
+        target_width, target_height = (height, width) if source_width > source_height else (width, height)
+        if source_width > 0 and source_height > 0:
+            source_scale = min(1.0, target_width / source_width, target_height / source_height)
     for section in doc.sections:
         section.page_width = Mm(width)
         section.page_height = Mm(height)
@@ -196,7 +203,7 @@ def _style_word_chapter(source: Path, output: Path, book: Book) -> Path:
     if doc.settings.element.find(qn("w:mirrorMargins")) is None:
         doc.settings.element.append(OxmlElement("w:mirrorMargins"))
     fit_content_to_page(doc, width, height, book.margin_top_mm, book.margin_bottom_mm,
-                        book.margin_inside_mm, book.margin_outside_mm)
+                        book.margin_inside_mm, book.margin_outside_mm, source_scale)
     normal = doc.styles["Normal"]
     normal.font.name = book.body_font
     normal.font.size = Pt(book.body_font_size)
@@ -212,20 +219,31 @@ def _style_word_chapter(source: Path, output: Path, book: Book) -> Path:
             style_name = "normal"
         is_title = style_name == "title"
         is_heading = style_name.startswith("heading")
+        original_alignment = paragraph.alignment
+        structured = preserve_structured_alignment(paragraph)
         family = book.heading_font if is_heading or is_title else book.body_font
         size = book.title_font_size if is_title else book.heading_font_size if is_heading else book.body_font_size
         fmt = paragraph.paragraph_format
-        fmt.left_indent = None
-        fmt.right_indent = None
-        fmt.first_line_indent = None
-        fmt.space_after = Pt(book.paragraph_space_after_pt)
-        fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-        fmt.line_spacing = Pt(book.heading_font_size * 1.25 if is_heading else book.line_spacing_pt)
+        if not structured:
+            fmt.left_indent = None
+            fmt.right_indent = None
+            fmt.first_line_indent = None
+            fmt.space_after = Pt(book.paragraph_space_after_pt)
+            fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+            fmt.line_spacing = Pt(book.heading_font_size * 1.25 if is_heading else book.line_spacing_pt)
         has_drawing = bool(element.xpath(".//w:drawing"))
         if has_drawing:
             fmt.line_spacing_rule = WD_LINE_SPACING.SINGLE
-        paragraph.alignment = (WD_ALIGN_PARAGRAPH.CENTER if (is_title or (has_drawing and not paragraph.text.strip())) else
-                               WD_ALIGN_PARAGRAPH.LEFT if is_heading else body_alignment)
+        if is_title or (has_drawing and not paragraph.text.strip()):
+            paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        elif is_heading:
+            paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        elif structured:
+            paragraph.alignment = original_alignment if original_alignment in (
+                WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT
+            ) else WD_ALIGN_PARAGRAPH.LEFT
+        else:
+            paragraph.alignment = body_alignment
         for run in paragraph.runs:
             run.font.name = family
             run.font.size = Pt(size)

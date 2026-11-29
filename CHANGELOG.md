@@ -1,9 +1,15 @@
 # Changelog
 
+## 0.7.3
+
+- Scale inline and floating Word images and text boxes in proportion to the source-to-output page size, preserving aspect ratios and keeping page-anchored objects within the selected margins.
+- Preserve short headings, poem lines, quiz choices, lists and manually arranged text when applying body alignment and paragraph spacing, preventing stretched word spacing.
+- Invalidate cached journal article layouts so existing Word articles rebuild with the revised image scaling and alignment rules.
+
 ## 0.7.1
 
-- Improved scaling of inline and floating Word images and text boxes, preserving aspect ratios and keeping page-anchored objects within margins.
-- Added left, centre, right and justified paragraph alignment, plus paragraph spacing controls, for both books and journals.
+- Scaled inline and floating Word images and text boxes in proportion to the source-to-output page size, preserving aspect ratios and keeping page-anchored objects within margins.
+- Added left, centre, right and justified paragraph alignment, plus paragraph spacing controls, for books and journals while preserving short headings, poem lines, lists and manually arranged text.
 - Added chapter page references in the book contents, Roman-numbered front matter, Arabic chapter pagination, and alternating book-title/chapter running heads.
 - Added book settings to toggle page numbers and running heads and to choose outside-corner or centred page numbers; ensured journal Contents pages receive a footer number.
 
@@ -60,4 +66,4 @@
 
 ## Earlier releases
 
-See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.7.1.
+See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.7.3.
