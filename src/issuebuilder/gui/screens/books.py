@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QMessageBox, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
-                               QTabWidget, QTextEdit, QVBoxLayout, QWidget)
+                               QScrollArea, QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 
 from ...books.export import export_book
 from ...books.models import Book, Contributor, isbn13_valid
@@ -28,6 +28,8 @@ class NewBookDialog(QDialog):
 
 
 class BooksScreen(QWidget):
+    book_changed = Signal(str)
+
     def __init__(self, settings):
         super().__init__()
         self.settings = settings
@@ -42,13 +44,34 @@ class BooksScreen(QWidget):
         self.books = QComboBox(); self.books.currentIndexChanged.connect(self.select_book)
         bar.addWidget(self.location, 1); bar.addWidget(choose); bar.addWidget(new); root.addLayout(bar)
         root.addWidget(QLabel("Book:") ); root.addWidget(self.books)
+
+        self.stack = QStackedWidget()
+        self.empty_state = QWidget()
+        empty_layout = QVBoxLayout(self.empty_state)
+        empty_layout.addStretch()
+        empty_layout.addWidget(QLabel("<b>No book yet.</b>"), 0, Qt.AlignmentFlag.AlignHCenter)
+        empty_layout.addWidget(QLabel("Choose a book library or create a new book."), 0, Qt.AlignmentFlag.AlignHCenter)
+        empty_layout.addWidget(note("A book library is a folder that holds your book projects."), 0, Qt.AlignmentFlag.AlignHCenter)
+        empty_new = QPushButton("New book…")
+        empty_new.setMinimumWidth(220)
+        empty_new.clicked.connect(self.new_book)
+        empty_layout.addWidget(empty_new, 0, Qt.AlignmentFlag.AlignHCenter)
+        empty_layout.addStretch()
+
         self.tabs = QTabWidget()
-        self.details = QWidget(); self._build_details()
-        self.chapters = QWidget(); self._build_chapters()
-        self.matter = QWidget(); self._build_matter()
-        self.tabs.addTab(self.details, "Book details"); self.tabs.addTab(self.chapters, "Chapters")
+        details_content = QWidget(); self._build_details(details_content)
+        chapters_content = QWidget(); self._build_chapters(chapters_content)
+        matter_content = QWidget(); self._build_matter(matter_content)
+        self.details = QScrollArea(); self.details.setWidgetResizable(True); self.details.setWidget(details_content)
+        self.chapters = QScrollArea(); self.chapters.setWidgetResizable(True); self.chapters.setWidget(chapters_content)
+        self.matter = QScrollArea(); self.matter.setWidgetResizable(True); self.matter.setWidget(matter_content)
+        self.tabs.addTab(self.details, "Book details")
+        self.tabs.addTab(self.chapters, "Chapters")
         self.tabs.addTab(self.matter, "Front and back matter")
-        root.addWidget(self.tabs, 1)
+
+        self.stack.addWidget(self.empty_state)
+        self.stack.addWidget(self.tabs)
+        root.addWidget(self.stack, 1)
         footer = QHBoxLayout()
         self.export_button = QPushButton("Build book PDF"); self.export_button.clicked.connect(self.export)
         open_output = QPushButton("Open output folder"); open_output.clicked.connect(self.open_output)
@@ -57,9 +80,10 @@ class BooksScreen(QWidget):
         root.addLayout(footer)
         saved = self.settings.value("book_library", "")
         if saved and Path(saved).is_dir(): self.set_library(Path(saved))
+        self._update_view()
 
-    def _build_details(self):
-        layout = QVBoxLayout(self.details); form = QFormLayout()
+    def _build_details(self, parent: QWidget):
+        layout = QVBoxLayout(parent); form = QFormLayout()
         self.fields = {}
         labels = [("title", "Title"), ("subtitle", "Subtitle"), ("publisher", "Publisher"),
                   ("publisher_address", "Publisher address"), ("publication_place", "Place of publication"),
@@ -76,11 +100,13 @@ class BooksScreen(QWidget):
         self.contributors.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         add = QPushButton("Add contributor"); add.clicked.connect(lambda: self.contributors.insertRow(self.contributors.rowCount()))
         remove = QPushButton("Remove selected"); remove.clicked.connect(lambda: self.contributors.removeRow(self.contributors.currentRow()) if self.contributors.currentRow() >= 0 else None)
-        layout.addLayout(form); layout.addWidget(QLabel("Editors, authors and other contributors")); layout.addWidget(self.contributors, 1)
+        layout.addLayout(form)
+        layout.addWidget(QLabel("Editors, authors and other contributors"))
+        layout.addWidget(self.contributors, 1)
         row=QHBoxLayout(); row.addWidget(add); row.addWidget(remove); save=QPushButton("Save book details"); save.clicked.connect(self.save_details); row.addStretch(); row.addWidget(save); layout.addLayout(row)
 
-    def _build_matter(self):
-        layout = QVBoxLayout(self.matter)
+    def _build_matter(self, parent: QWidget):
+        layout = QVBoxLayout(parent)
         self.matter_fields = {}
         for key, label in (("dedication", "Dedication"), ("epigraph", "Epigraph"),
                            ("foreword", "Foreword"), ("preface", "Preface"),
@@ -95,8 +121,8 @@ class BooksScreen(QWidget):
         save.clicked.connect(self.save_matter)
         layout.addWidget(save)
 
-    def _build_chapters(self):
-        layout=QVBoxLayout(self.chapters)
+    def _build_chapters(self, parent: QWidget):
+        layout=QVBoxLayout(parent)
         self.chapter_table=QTableWidget(0,5); self.chapter_table.setHorizontalHeaderLabels(["Include", "Chapter title", "Authors", "Source file", "Chapter ID"])
         self.chapter_table.horizontalHeader().setSectionResizeMode(1,QHeaderView.ResizeMode.Stretch)
         self.chapter_table.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.Stretch)
@@ -114,7 +140,10 @@ class BooksScreen(QWidget):
         if path: self.set_library(Path(path))
 
     def set_library(self,path:Path):
-        self.library=BookLibrary(path); self.settings.setValue("book_library",str(path)); self.location.setText(str(path)); self.refresh_books()
+        self.library=BookLibrary(path)
+        self.settings.setValue("book_library",str(path))
+        self.location.setText(f"Book library: {path}")
+        self.refresh_books()
 
     def refresh_books(self, select=None):
         if not self.library: return
@@ -123,6 +152,7 @@ class BooksScreen(QWidget):
         if select:
             i=self.books.findData(str(select.path)); self.books.setCurrentIndex(i)
         self.books.blockSignals(False); self.select_book(self.books.currentIndex())
+        self._update_view()
 
     def new_book(self):
         if not self.library:
@@ -133,8 +163,15 @@ class BooksScreen(QWidget):
             folder=self.library.create_book(dialog.title.text().strip(),dialog.kind.currentData()); self.refresh_books(folder)
 
     def select_book(self,index):
-        if not self.library or index<0: self.folder=None; return
-        self.folder=BookFolder(self.library,Path(self.books.itemData(index))); self.load_book()
+        if not self.library or index<0:
+            self.folder=None
+            self.book_changed.emit("")
+            self._update_view()
+            return
+        self.folder=BookFolder(self.library,Path(self.books.itemData(index)))
+        self.load_book()
+        self.book_changed.emit(self.folder.load().title)
+        self._update_view()
 
     def load_book(self):
         if not self.folder:return
@@ -153,6 +190,13 @@ class BooksScreen(QWidget):
             self.chapter_table.setItem(row,0,check)
             for col,value in enumerate((ch.title,", ".join(ch.authors),ch.source_name,ch.id),1): self.chapter_table.setItem(row,col,QTableWidgetItem(value))
         self.status.setText(f"{len(book.chapters)} chapter(s)")
+
+    def _update_view(self) -> None:
+        has_book = self.folder is not None
+        self.stack.setCurrentIndex(1 if has_book else 0)
+        self.export_button.setEnabled(has_book)
+        if not has_book:
+            self.status.setText("No book open.")
 
     def save_details(self):
         if not self.folder:return

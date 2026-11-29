@@ -7,7 +7,7 @@ import re
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QPixmap
+from PySide6.QtGui import QBrush, QColor, QPixmap, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout,
                                QHeaderView, QLabel, QPushButton, QPlainTextEdit, QScrollArea, QSplitter,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -65,18 +65,21 @@ class ReviewScreen(QWidget):
         top.addWidget(self.details_button)
 
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Label", "Sure", "Text"])
+        self.table.setHorizontalHeaderLabels(["Label", "Confidence", "Text"])
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.table.setColumnWidth(0, 160)
-        self.table.setColumnWidth(1, 50)
+        self.table.setColumnWidth(1, 92)
         self.table.setWordWrap(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
 
         self.quick = combo([(l, LABEL_NAMES[l]) for l in LABELS])
+        self.uncertain = QLabel("")
+        self.next_uncertain = QPushButton("Next uncertain row")
+        self.next_uncertain.clicked.connect(self.go_to_next_uncertain)
         set_selected = QPushButton("Set label for selected rows")
         set_selected.clicked.connect(self.set_selected)
-        apply = QPushButton("Apply labels to details")
+        apply = QPushButton("Update article details from labels")
         apply.setToolTip("Fill title, authors, abstract and keywords from the labels")
         apply.clicked.connect(self.apply_labels)
         merge = QPushButton("Merge selected blocks")
@@ -90,6 +93,8 @@ class ReviewScreen(QWidget):
         actions.addWidget(set_selected)
         actions.addWidget(merge)
         actions.addWidget(edit)
+        actions.addWidget(self.next_uncertain)
+        actions.addWidget(self.uncertain)
         actions.addStretch()
         actions.addWidget(history)
         actions.addWidget(apply)
@@ -123,10 +128,27 @@ class ReviewScreen(QWidget):
         splitter.addWidget(right)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
+        splitter.setSizes([820, 560])
 
         layout = QVBoxLayout(self)
         layout.addLayout(top)
         layout.addWidget(splitter, 1)
+
+        # Keyboard shortcuts for the most common labels.
+        for key, label in (
+            ("Ctrl+1", "title"),
+            ("Ctrl+2", "author"),
+            ("Ctrl+3", "institution"),
+            ("Ctrl+4", "abstract"),
+            ("Ctrl+5", "keywords"),
+            ("Ctrl+6", "heading1"),
+            ("Ctrl+7", "heading2"),
+            ("Ctrl+8", "body"),
+            ("Ctrl+9", "references"),
+            ("Ctrl+0", "ignore"),
+        ):
+            shortcut = QShortcut(key, self)
+            shortcut.activated.connect(lambda l=label: self._quick_label(l))
 
         state.issue_changed.connect(self.load)
         state.data_changed.connect(self.load)
@@ -185,20 +207,49 @@ class ReviewScreen(QWidget):
         self.loading = True
         self.table.setEnabled(self.article.source_kind == "word")
         self.table.setRowCount(0)
+        uncertain_rows = 0
         for row, block in enumerate(self.article.blocks):
             self.table.insertRow(row)
             box = combo([(l, LABEL_NAMES[l]) for l in LABELS], block.label)
             box.currentIndexChanged.connect(lambda _=0, r=row, b=box: self.label_changed(r, b.currentData()))
-            self.table.setCellWidget(row, 0, box)
+            box.setMaximumHeight(28)
+            wrap = QWidget()
+            wrap_layout = QVBoxLayout(wrap)
+            wrap_layout.setContentsMargins(0, 0, 0, 0)
+            wrap_layout.addWidget(box)
+            wrap_layout.addStretch()
+            self.table.setCellWidget(row, 0, wrap)
             sure = QTableWidgetItem("✓" if block.confirmed else f"{int(block.confidence * 100)}%")
-            text = QTableWidgetItem(block.text if len(block.text) < 600 else block.text[:600] + " …")
+            shown = block.text if len(block.text) < 600 else block.text[:600] + " …"
+            text = QTableWidgetItem(shown)
+            text.setToolTip(block.text)
             colour = QBrush(confidence_colour(block.confidence, block.confirmed))
             sure.setBackground(colour)
             text.setBackground(colour)
             self.table.setItem(row, 1, sure)
             self.table.setItem(row, 2, text)
+            if not block.confirmed and block.confidence < LOW_CONFIDENCE:
+                uncertain_rows += 1
         self.table.resizeRowsToContents()
+        self.uncertain.setText(f"{uncertain_rows} uncertain" if uncertain_rows else "")
+        self.next_uncertain.setEnabled(bool(uncertain_rows))
         self.loading = False
+
+    def _quick_label(self, label: str) -> None:
+        set_combo(self.quick, label)
+        self.set_selected()
+
+    def go_to_next_uncertain(self) -> None:
+        if self.article is None:
+            return
+        start = self.table.currentRow() + 1 if self.table.currentRow() >= 0 else 0
+        rows = list(range(start, self.table.rowCount())) + list(range(0, start))
+        for row in rows:
+            block = self.article.blocks[row]
+            if not block.confirmed and block.confidence < LOW_CONFIDENCE:
+                self.table.selectRow(row)
+                self.table.scrollToItem(self.table.item(row, 2))
+                return
 
     # ------------------------------------------------------------------ editing
 
@@ -226,8 +277,12 @@ class ReviewScreen(QWidget):
             return
         label = self.quick.currentData()
         for row in sorted({i.row() for i in self.table.selectedIndexes()}):
-            box = self.table.cellWidget(row, 0)
-            set_combo(box, label)  # triggers label_changed
+            wrapper = self.table.cellWidget(row, 0)
+            if wrapper is None or wrapper.layout() is None:
+                continue
+            box = wrapper.layout().itemAt(0).widget()
+            if isinstance(box, QComboBox):
+                set_combo(box, label)  # triggers label_changed
         self.save()
 
     def _record_correction(self, action: str, details: str) -> None:

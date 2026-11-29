@@ -54,6 +54,18 @@ def test_window_and_screens(qapp, tmp_path, monkeypatch):
         window.tabs.setCurrentIndex(index)
         qapp.processEvents()
 
+    # Basic small-screen regression: grab screenshots from each tab.
+    window.resize(1200, 740)
+    qapp.processEvents()
+    shots = tmp_path / "ui_screens"
+    shots.mkdir()
+    for index in range(window.tabs.count()):
+        window.tabs.setCurrentIndex(index)
+        qapp.processEvents()
+        pixmap = window.grab()
+        assert not pixmap.isNull()
+        pixmap.save(str(shots / f"tab_{index}.png"), "PNG")
+
     journal_screen = window.screens[0][1]
     journal_screen.fields["title"].setText("My Test Journal")
     journal_screen.save()
@@ -90,7 +102,7 @@ def test_window_and_screens(qapp, tmp_path, monkeypatch):
     assert isinstance(findings, list)
 
     dialog = ArticleDialog(window, issue.load_article("a01"))
-    dialog.title.setText("Changed title")
+    dialog.title.setPlainText("Changed title")
     issue.save_article(dialog.apply())
     assert issue.load_article("a01").title == "Changed title"
 

@@ -117,6 +117,29 @@ def clean_environment() -> dict[str, str]:
     point (Windows).
     """
     env = dict(os.environ)
+    if sys.platform != "win32":
+        # Some headless LibreOffice builds fail with "no valid pipe path found"
+        # when XDG_RUNTIME_DIR is missing or points to a non-writable location.
+        runtime = env.get("XDG_RUNTIME_DIR")
+        if not runtime:
+            runtime_path = Path(tempfile.gettempdir()) / f"issuebuilder-runtime-{os.getuid()}"
+            runtime_path.mkdir(parents=True, exist_ok=True)
+            try:
+                runtime_path.chmod(0o700)
+            except OSError:
+                pass
+            env["XDG_RUNTIME_DIR"] = str(runtime_path)
+
+        # When running in restricted environments (tests, sandboxes), $HOME may
+        # not be writable. LibreOffice still relies on it for pipes/cache.
+        home = Path(env.get("HOME", str(Path.home())))
+        if not home.exists() or not os.access(home, os.W_OK):
+            base = Path(tempfile.gettempdir()) / f"issuebuilder-home-{os.getuid()}"
+            base.mkdir(parents=True, exist_ok=True)
+            env["HOME"] = str(base)
+            env.setdefault("XDG_CONFIG_HOME", str(base / ".config"))
+            env.setdefault("XDG_CACHE_HOME", str(base / ".cache"))
+            env.setdefault("XDG_DATA_HOME", str(base / ".local" / "share"))
     if not getattr(sys, "frozen", False):
         return env
     for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):

@@ -220,6 +220,7 @@ class IssueSettings(Record):
     inside_front_cover: str = ""   # optional notes or advertisement
     inside_back_cover: str = ""    # optional notes or advertisement
     article_order: list[str] = field(default_factory=list)
+    pages_up_to_date: bool = False
     layout: LayoutSettings = field(default_factory=LayoutSettings)
     printing: PrintSettings = field(default_factory=PrintSettings)
     cover: CoverSettings = field(default_factory=CoverSettings)

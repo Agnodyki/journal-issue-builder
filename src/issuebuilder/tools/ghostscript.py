@@ -62,6 +62,22 @@ def _srgb_profile(definition: Path) -> Path | None:
     return next((path for path in candidates if path.is_file()), None)
 
 
+def pdfa_support() -> tuple[bool, str]:
+    """Return (available, reason) for enabling PDF/A output in the UI."""
+    if GHOSTSCRIPT.find() is None:
+        return False, "PDF/A needs Ghostscript — not found"
+    try:
+        definition = _pdfa_definition()
+    except Exception as error:
+        return False, f"PDF/A support check failed: {error}"
+    if definition is None:
+        return False, "PDF/A needs Ghostscript's PDFA_def.ps — not found"
+    profile = _srgb_profile(definition)
+    if profile is None:
+        return False, "PDF/A needs an sRGB ICC profile — not found"
+    return True, "PDF/A is available"
+
+
 def make_pdfa2b(source: Path, target: Path, title: str = "Journal issue") -> tuple[bool, str]:
     """Create a strict Ghostscript PDF/A-2b conversion when its resources exist.
 

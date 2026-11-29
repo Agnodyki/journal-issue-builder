@@ -20,6 +20,7 @@ class AppState(QObject):
     journal_changed = Signal()
     issue_changed = Signal()
     data_changed = Signal()   # articles or settings changed somewhere
+    message = Signal(str)
 
     def __init__(self):
         super().__init__()

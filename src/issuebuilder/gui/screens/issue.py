@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSettings
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout, QWidget)
+                               QVBoxLayout, QWidget, QMessageBox)
 
 from ...importers.convert import SUPPORTED, import_files, reanalyse
 from ...settings.models import (ANY, ARTICLE_TYPES, LEFT, MODE_JOURNAL, MODE_ORIGINAL, MODE_PDF, MONTHS,
@@ -49,14 +49,23 @@ class ArticleDialog(QDialog):
         super().__init__(parent)
         self.article = article
         self.setWindowTitle(f"Article {article.id}: details")
-        self.resize(760, 720)
+        from PySide6.QtCore import QSettings
+        self._settings = QSettings("JournalIssueBuilder", "JournalIssueBuilder")
+        geometry = self._settings.value("article_dialog_geometry")
+        if geometry:
+            self.restoreGeometry(geometry)
+        else:
+            self.resize(820, 760)
         layout = QVBoxLayout(self)
         form = QFormLayout()
         self.type = combo([(t, t) for t in ARTICLE_TYPES], article.type)
-        self.title = QLineEdit(article.title)
+        self.title = QPlainTextEdit(article.title)
+        self.title.setPlaceholderText("Full title")
+        self.title.setFixedHeight(56)
         self.subtitle = QLineEdit(article.subtitle)
-        self.short_title = QLineEdit(article.short_title)
+        self.short_title = QPlainTextEdit(article.short_title)
         self.short_title.setPlaceholderText("For the running header; leave empty to use the title")
+        self.short_title.setFixedHeight(42)
         form.addRow("Type", self.type)
         form.addRow("Title", self.title)
         form.addRow("Subtitle", self.subtitle)
@@ -74,8 +83,15 @@ class ArticleDialog(QDialog):
         remove.clicked.connect(self.remove_author)
         up = QPushButton("Move up")
         up.clicked.connect(lambda: self.move_author(-1))
+        down = QPushButton("Move down")
+        down.clicked.connect(lambda: self.move_author(1))
+        self.authors.setDragEnabled(True)
+        self.authors.setAcceptDrops(True)
+        self.authors.setDropIndicatorShown(True)
+        self.authors.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.authors.itemChanged.connect(self._update_orcid_marks)
         row = QHBoxLayout()
-        for b in (add, remove, up):
+        for b in (add, remove, up, down):
             row.addWidget(b)
         row.addStretch()
         box = QVBoxLayout()
@@ -84,10 +100,12 @@ class ArticleDialog(QDialog):
         form.addRow("Authors (in order)", box)
 
         self.abstract = QPlainTextEdit(article.abstract)
-        self.abstract.setFixedHeight(90)
-        self.keywords = QLineEdit("; ".join(article.keywords))
+        self.abstract.setFixedHeight(150)
+        self.keywords = QPlainTextEdit("; ".join(article.keywords))
+        self.keywords.setPlaceholderText("Separate keywords with ;")
+        self.keywords.setFixedHeight(42)
         form.addRow("Abstract", self.abstract)
-        form.addRow("Keywords (separate with ;)", self.keywords)
+        form.addRow("Keywords", self.keywords)
         self.dates = {k: QLineEdit(article.dates.get(k, "")) for k in ("received", "accepted", "published")}
         dates_row = QHBoxLayout()
         for k, field in self.dates.items():
@@ -120,6 +138,12 @@ class ArticleDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+        self._update_orcid_marks()
+
+    def done(self, result: int) -> None:
+        self._settings.setValue("article_dialog_geometry", self.saveGeometry())
+        super().done(result)
 
     def add_author(self, author: Author) -> None:
         row = self.authors.rowCount()
@@ -158,21 +182,68 @@ class ArticleDialog(QDialog):
         return out
 
     def apply(self) -> Article:
+        from datetime import date
+        from ...analyzer.orcid import is_valid as orcid_valid
+
+        def single_line(text: str) -> str:
+            return " ".join(text.replace("\r", "\n").splitlines()).strip()
+
+        def check_date(value: str, label: str) -> None:
+            if not value:
+                return
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                raise ValueError(f"{label} must be YYYY-MM-DD (or left empty).")
+
         a = self.article
         a.type = self.type.currentData()
-        a.title = self.title.text().strip()
+        a.title = single_line(self.title.toPlainText())
         a.subtitle = self.subtitle.text().strip()
-        a.short_title = self.short_title.text().strip()
+        a.short_title = single_line(self.short_title.toPlainText())
         a.authors = self.read_authors()
         a.abstract = self.abstract.toPlainText().strip()
-        a.keywords = [k.strip() for k in self.keywords.text().replace(",", ";").split(";") if k.strip()]
-        a.dates = {k: f.text().strip() for k, f in self.dates.items()}
+        a.keywords = [k.strip() for k in self.keywords.toPlainText().replace(",", ";").split(";") if k.strip()]
+        dates = {k: f.text().strip() for k, f in self.dates.items()}
+        for key, label in (("received", "Received date"), ("accepted", "Accepted date"), ("published", "Published date")):
+            check_date(dates.get(key, ""), label)
+        a.dates = dates
         a.doi = self.doi.text().strip().removeprefix("https://doi.org/")
         a.mode = self.mode.currentData()
         a.starts_on = self.starts_on.currentData()
         a.stamp_numbers = self.stamp.isChecked()
         a.review_status = self.status.currentData()
+        for author in a.authors:
+            if author.orcid.strip() and not orcid_valid(author.orcid):
+                raise ValueError(f"Invalid ORCID iD: {author.orcid}")
         return a
+
+    def accept(self) -> None:
+        try:
+            self.apply()
+        except ValueError as exc:
+            QMessageBox.warning(self, "Check the details", str(exc))
+            return
+        super().accept()
+
+    def _update_orcid_marks(self, *_args) -> None:
+        from ...analyzer.orcid import is_valid as orcid_valid
+
+        for row in range(self.authors.rowCount()):
+            item = self.authors.item(row, 1)
+            if item is None:
+                continue
+            value = item.text().strip()
+            if not value:
+                item.setToolTip("")
+                item.setBackground(QBrush())
+                continue
+            if orcid_valid(value):
+                item.setToolTip("ORCID: valid")
+                item.setBackground(QBrush(QColor("#e8f5e9")))
+            else:
+                item.setToolTip("ORCID: invalid")
+                item.setBackground(QBrush(QColor("#ffcdd2")))
 
 
 class ArticleTable(QTableWidget):
@@ -181,16 +252,34 @@ class ArticleTable(QTableWidget):
     def __init__(self, on_drop):
         super().__init__(0, 7)
         self.on_drop = on_drop
+        self._settings = QSettings("JournalIssueBuilder", "JournalIssueBuilder")
         self.setHorizontalHeaderLabels(["#", "Title", "Authors", "Type", "Layout", "Pages", "Status"])
         header = self.horizontalHeader()
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
         self.setColumnWidth(0, 40)
         self.setColumnWidth(2, 200)
+        self.setWordWrap(True)
+        self.verticalHeader().setDefaultSectionSize(44)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setAcceptDrops(True)
         self.viewport().setAcceptDrops(True)
+
+        widths = self._settings.value("issue_table_column_widths")
+        if isinstance(widths, list) and len(widths) == self.columnCount():
+            for index, width in enumerate(widths):
+                try:
+                    self.setColumnWidth(index, int(width))
+                except (TypeError, ValueError):
+                    continue
+        header.sectionResized.connect(self._save_column_widths)
+
+    def _save_column_widths(self, *_args) -> None:
+        self._settings.setValue(
+            "issue_table_column_widths",
+            [self.columnWidth(i) for i in range(self.columnCount())],
+        )
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
@@ -246,6 +335,7 @@ class IssueScreen(QWidget):
         for text, slot in (("Add files…", self.add_files), ("Edit details…", self.edit_article),
                            ("Move up", lambda: self.move(-1)), ("Move down", lambda: self.move(1)),
                            ("Remove", self.remove), ("Re-analyse", self.reanalyse),
+                           ("Recalculate pages", self.recalculate_pages),
                            ("Inside covers…", self.edit_inside_covers)):
             button = QPushButton(text)
             button.clicked.connect(slot)
@@ -290,6 +380,8 @@ class IssueScreen(QWidget):
             row = self.table.rowCount()
             self.table.insertRow(row)
             pages = f"{a.start_page}–{a.end_page}" if a.start_page else (str(a.page_count) if a.page_count else "")
+            if pages and not s.pages_up_to_date:
+                pages += " (old)"
             values = [str(n), a.title or a.source_name, a.author_names, a.type, MODE_LABELS.get(a.mode, a.mode),
                       pages, STATUS_LABELS.get(a.review_status, a.review_status)]
             if a.import_status != "ok":
@@ -297,12 +389,23 @@ class IssueScreen(QWidget):
                 problems.append(f"{a.source_name}: {a.import_message}")
             for col, value in enumerate(values):
                 item = QTableWidgetItem(value)
+                if col in (1, 2):
+                    item.setToolTip(value)
+                if col == 5 and pages.endswith("(old)"):
+                    item.setForeground(QBrush(QColor("#64748b")))
                 if a.import_status != "ok":
                     item.setForeground(QBrush(QColor("#b00020")))
                 elif a.review_status == "needs_review" and col == 6:
                     item.setForeground(QBrush(QColor("#a65e00")))
                 self.table.setItem(row, col, item)
-        self.status.setText(f"{len(self.articles)} article(s). Pages show the issue page range after an export.")
+        estimated_pages = sum(a.page_count for a in self.articles if a.page_count)
+        if s.pages_up_to_date:
+            last = max((a.end_page or 0) for a in self.articles)
+            if last:
+                estimated_pages = last
+        page_note = f"about {estimated_pages} pages" if estimated_pages else "page count unknown"
+        stale_note = " (pages outdated — use Recalculate pages or Export)" if self.articles and not s.pages_up_to_date else ""
+        self.status.setText(f"{len(self.articles)} article(s), {page_note}.{stale_note}")
         self.problems.setText("Problems: " + " | ".join(problems) if problems else "")
 
     def save_issue(self) -> None:
@@ -383,6 +486,7 @@ class IssueScreen(QWidget):
 
     def imported(self, articles: list[Article]) -> None:
         failed = [a for a in articles if a.import_status != "ok"]
+        self._mark_pages_outdated()
         self.state.data_changed.emit()
         if failed:
             error(self, "Some files could not be imported",
@@ -395,6 +499,7 @@ class IssueScreen(QWidget):
         dialog = ArticleDialog(self, article)
         if dialog.exec():
             self.state.issue.save_article(dialog.apply())
+            self._mark_pages_outdated()
             self.state.data_changed.emit()
 
     def move(self, step: int) -> None:
@@ -410,6 +515,7 @@ class IssueScreen(QWidget):
         order[row], order[target] = order[target], order[row]
         # Keep any article ids that failed to load at the end of the list.
         s.article_order = order + [i for i in s.article_order if i not in order]
+        s.pages_up_to_date = False
         issue.save(s)
         self.state.data_changed.emit()
         self.table.selectRow(target)
@@ -422,6 +528,7 @@ class IssueScreen(QWidget):
                                        "Its files are moved to the issue's 'removed' folder, not deleted."):
             s = self.state.issue.load()
             self.state.issue.remove_article(s, article.id)
+            self._mark_pages_outdated()
             self.state.data_changed.emit()
 
     def reanalyse(self) -> None:
@@ -433,7 +540,36 @@ class IssueScreen(QWidget):
                                    "screen and the details will be replaced."):
             reanalyse(self.state.issue, article)
             self.state.issue.save_article(article)
+            self._mark_pages_outdated()
             self.state.data_changed.emit()
+
+    def _mark_pages_outdated(self) -> None:
+        if self.state.issue is None:
+            return
+        settings = self.state.issue.load()
+        settings.pages_up_to_date = False
+        self.state.issue.save(settings)
+
+    def recalculate_pages(self) -> None:
+        if self.state.issue is None or self.state.journal is None:
+            return
+        if self.worker is not None and self.worker.isRunning():
+            return
+        issue_folder = self.state.issue
+        journal_folder = self.state.journal
+
+        def job(progress):
+            from ...assembler.issue import make_plan
+
+            make_plan(journal_folder, issue_folder, progress)
+            return True
+
+        self.status.setText("Recalculating pages…")
+        self.worker = Worker(job, self)
+        self.worker.progress.connect(self.status.setText)
+        self.worker.finished_ok.connect(lambda _ok: self.state.data_changed.emit())
+        self.worker.failed.connect(lambda text: error(self, "Recalculate pages", text))
+        self.worker.start()
 
 
 __all__ = ["IssueScreen", "NewIssueDialog", "ArticleDialog", "QSpinBox"]
