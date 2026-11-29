@@ -80,9 +80,16 @@ def ask(parent: QWidget, title: str, text: str) -> bool:
     return QMessageBox.question(parent, title, text) == QMessageBox.StandardButton.Yes
 
 
+class ClickOnlyComboBox(QComboBox):
+    """A closed drop-down only changes after an explicit selection."""
+
+    def wheelEvent(self, event) -> None:
+        event.ignore()
+
+
 def combo(items: list[tuple[str, str]], current: str = "") -> QComboBox:
     """A drop-down showing labels and storing values: items = [(value, label), ...]."""
-    box = QComboBox()
+    box = ClickOnlyComboBox()
     for value, label in items:
         box.addItem(label, value)
     set_combo(box, current)
@@ -110,7 +117,7 @@ class ClickOnlySpinBox(QSpinBox):
 
 
 def spin(value: float, low: float, high: float, step: float = 0.5, decimals: int = 1,
-         suffix: str = "", *, click_only: bool = False) -> QDoubleSpinBox:
+         suffix: str = "", *, click_only: bool = True) -> QDoubleSpinBox:
     box = ClickOnlyDoubleSpinBox() if click_only else QDoubleSpinBox()
     box.setRange(low, high)
     box.setDecimals(decimals)
@@ -121,7 +128,7 @@ def spin(value: float, low: float, high: float, step: float = 0.5, decimals: int
     return box
 
 
-def int_spin(value: int, low: int, high: int, *, click_only: bool = False) -> QSpinBox:
+def int_spin(value: int, low: int, high: int, *, click_only: bool = True) -> QSpinBox:
     box = ClickOnlySpinBox() if click_only else QSpinBox()
     box.setRange(low, high)
     box.setValue(value)

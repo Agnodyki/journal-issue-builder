@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import statistics
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -20,6 +21,8 @@ class PdfReport:
     body_pt: float = 0                 # most common text size
     suggestions: dict = field(default_factory=dict)  # title, authors, abstract
     warnings: list[str] = field(default_factory=list)
+    requires_ocr: bool = False
+    pages_without_text: list[int] = field(default_factory=list)
 
 
 def check_pdf(path: Path) -> PdfReport:
@@ -35,16 +38,29 @@ def check_pdf(path: Path) -> PdfReport:
         return report
 
     report.pages, (report.width_mm, report.height_mm) = pdf_inspect.page_count_and_size(path)
-    lines = pdf_inspect.text_lines(path, max_pages=2)
-    if not lines:
+    lines = pdf_inspect.text_lines(path)
+    page_word_counts: Counter[int] = Counter()
+    for line in lines:
+        words = [word for word in line.text.split() if not word.isdigit()]
+        page_word_counts[line.page] += len(words)
+    # A repeated running head or page number alone does not make a scanned
+    # article page searchable. Flag sparse pages for per-PDF OCR review.
+    report.pages_without_text = [index for index in range(report.pages) if page_word_counts[index] < 8]
+    report.requires_ocr = bool(report.pages_without_text)
+    if not lines or not any(page_word_counts.values()):
         report.ok = False
         report.problem = ("The PDF has no readable text (probably a scan). Ask for the Word file, "
                           "or a PDF made from it.")
         return report
 
+    if report.requires_ocr:
+        missing = ", ".join(str(page + 1) for page in report.pages_without_text[:12])
+        more = " and more" if len(report.pages_without_text) > 12 else ""
+        report.warnings.append(f"Some PDF pages have no text layer (pages {missing}{more}); OCR is recommended.")
+
     sizes = [round(line.size, 1) for line in lines for _ in range(max(1, len(line.text.split())))]
     report.body_pt = statistics.mode(sizes) if sizes else 0
-    report.suggestions = suggest_details(lines, report.body_pt)
+    report.suggestions = suggest_details([line for line in lines if line.page < 2], report.body_pt)
     if has_unmapped_glyph_placeholders(" ".join(line.text for line in lines)):
         report.warnings.append(
             "Some PDF text has an unreadable character mapping. Check the suggested title, authors and abstract."

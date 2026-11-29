@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 
 from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QFileDialog, QFormLayout, QGridLayout, QGroupBox,
                                QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QStackedWidget,
                                QVBoxLayout, QWidget)
@@ -282,6 +282,8 @@ class CoverPrintScreen(QWidget):
         self.offprint_line = QCheckBox("Offprints: add an 'OFFPRINT' band with the author names on the cover")
         self.logo_position = combo([("top_left", "Top left"), ("top_right", "Top right"),
                                     ("middle", "Middle"), ("watermark", "Watermark")])
+        self.journal_name_single_line = QCheckBox("Keep journal name on one line")
+        self.issue_details_one_line = QCheckBox("Combine volume, issue, month and year on one line")
         self.detail_positions = {}
         self.logo_label = QLabel("No logo selected")
         self.logo_button = QPushButton("Use journal logo")
@@ -310,6 +312,8 @@ class CoverPrintScreen(QWidget):
         cover_form.addRow("Spine text", self.spine_text)
         cover_form.addRow("Cover logo", logo_row)
         cover_form.addRow("Logo placement", self.logo_position)
+        cover_form.addRow(self.journal_name_single_line)
+        cover_form.addRow(self.issue_details_one_line)
         cover_form.addRow(self.offprint_line)
         cover_layout.addLayout(cover_form)
 
@@ -409,6 +413,8 @@ class CoverPrintScreen(QWidget):
         self.back.pattern.currentIndexChanged.connect(self.update_live_preview)
         self.front.color_button.clicked.connect(self.update_live_preview)
         self.logo_position.currentIndexChanged.connect(self.update_live_preview)
+        self.journal_name_single_line.toggled.connect(self.update_live_preview)
+        self.issue_details_one_line.toggled.connect(self.update_live_preview)
 
     def load(self) -> None:
         issue = self.state.issue
@@ -424,6 +430,8 @@ class CoverPrintScreen(QWidget):
         self.offprint_line.setChecked(s.cover.offprint_line)
         self.logo_label.setText(s.cover.logo_image or "No logo selected")
         set_combo(self.logo_position, s.cover.logo_position)
+        self.journal_name_single_line.setChecked(s.cover.journal_name_single_line)
+        self.issue_details_one_line.setChecked(s.cover.issue_details_one_line)
         for key, choice in self.detail_positions.items():
             set_combo(choice, s.cover.detail_positions.get(key, "hide"))
         self.update_live_preview()
@@ -454,6 +462,8 @@ class CoverPrintScreen(QWidget):
         s.cover.spine_text = self.spine_text.text().strip()
         s.cover.offprint_line = self.offprint_line.isChecked()
         s.cover.logo_position = self.logo_position.currentData()
+        s.cover.journal_name_single_line = self.journal_name_single_line.isChecked()
+        s.cover.issue_details_one_line = self.issue_details_one_line.isChecked()
         s.cover.detail_positions = {key: choice.currentData() for key, choice in self.detail_positions.items()}
         s.cover.front_background = self.front.background
         s.cover.back_background = self.back.background
@@ -654,11 +664,23 @@ class CoverPrintScreen(QWidget):
         for position, y_fraction in (("top", .06), ("bottom", .68)):
             keys = [key for key, value in details.items() if value and positions.get(key) == position]
             rows = []
-            if "month" in keys and "year" in keys:
-                rows.append(("month_year", f"{details['month']} {details['year']}"))
-                keys.remove("month")
-                keys.remove("year")
-            rows.extend((key, details[key]) for key in keys)
+            issue_keys = [key for key in ("volume", "issue_number", "month", "year") if key in keys]
+            if self.issue_details_one_line.isChecked() and issue_keys:
+                metadata = " • ".join(
+                    (f"Volume {settings.volume}" if key == "volume" else
+                     f"Issue {settings.number}" if key == "issue_number" else details[key])
+                    for key in issue_keys
+                )
+                first_meta = min(keys.index(key) for key in issue_keys)
+                rows.extend((key, details[key]) for key in keys[:first_meta])
+                rows.append(("issue_metadata", metadata))
+                rows.extend((key, details[key]) for key in keys[first_meta:] if key not in issue_keys)
+            else:
+                if "month" in keys and "year" in keys:
+                    rows.append(("month_year", f"{details['month']} {details['year']}"))
+                    keys.remove("month")
+                    keys.remove("year")
+                rows.extend((key, details[key]) for key in keys)
             y = int(height * y_fraction)
             left = x_margin
             right = width - x_margin
@@ -670,9 +692,21 @@ class CoverPrintScreen(QWidget):
                 font = painter.font()
                 font.setBold(key == "journal_name")
                 font.setItalic(key == "issue_name")
-                font.setPointSize(13 if key == "journal_name" else 10 if key == "issue_name" else 8)
+                point_size = 13 if key == "journal_name" else 10 if key == "issue_name" else 8
+                if ((key == "journal_name" and self.journal_name_single_line.isChecked())
+                        or key == "issue_metadata"):
+                    minimum_size = 7 if key == "journal_name" else 6
+                    while point_size > minimum_size:
+                        font.setPointSize(point_size)
+                        if QFontMetrics(font).horizontalAdvance(text) <= right - left:
+                            break
+                        point_size -= 1
+                font.setPointSize(point_size)
                 painter.setFont(font)
-                painter.drawText(QRect(left, y, right - left, 22), int(Qt.AlignmentFlag.AlignLeft), text)
+                flags = Qt.AlignmentFlag.AlignLeft
+                if key in ("journal_name", "issue_metadata"):
+                    flags |= Qt.TextFlag.TextSingleLine
+                painter.drawText(QRect(left, y, right - left, 22), int(flags), text)
                 y += 23
         painter.end()
         self.live_cover_preview.setPixmap(page)

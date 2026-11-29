@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 from typing import Callable
 
-from ..importers.convert import clean_word_path
+from ..importers.convert import article_text_path
 from ..pdfops import pages as pdfpages
 from ..settings.defaults import PAPER_SIZES_MM
 from ..settings.load_save import IssueFolder
@@ -29,12 +29,14 @@ def article_pdf_path(issue: IssueFolder, article_id: str) -> Path:
 def _cache_key(article: Article, layout: LayoutSettings) -> str:
     data = {
         "hash": article.source_hash,
+        "extracted_file": article.extracted_file,
+        "pdf_text_status": article.pdf_text_status,
         "mode": article.mode,
         "blocks": [(b.i, b.label, b.text, b.source_indices) for b in article.blocks],
         "dates": article.dates,
         "doi": article.doi,
         "layout": layout.to_dict(),
-        "builder": 4,  # raise when the layout code changes, to rebuild everything
+        "builder": 5,  # raise when the layout code changes, to rebuild everything
     }
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
@@ -70,7 +72,7 @@ def build_articles(issue: IssueFolder, articles: list[Article], layout: LayoutSe
                 key_file.write_text(key)
             else:
                 docx = staging / f"{article.id}.docx"
-                prepare_word(clean_word_path(issue, article.id), docx, article, layout)
+                prepare_word(article_text_path(issue, article), docx, article, layout)
                 to_convert[article.id] = docx
         except Exception as error:
             problems.append(f"{article.id} ({article.title[:40]}): {error}")

@@ -19,6 +19,7 @@ from ..tools import libreoffice
 from ..tools.ocr import make_searchable
 from .docx_reader import clean_copy
 from .pdf_reader import check_pdf
+from .pdf_rebuild import extract_layout_pdf
 
 WORD_TYPES = {".doc", ".docx", ".odt", ".rtf"}
 PDF_TYPES = {".pdf"}
@@ -36,6 +37,13 @@ def file_hash(path: Path) -> str:
 def clean_word_path(issue: IssueFolder, article_id: str) -> Path:
     """The cleaned DOCX copy that everything else reads."""
     return issue.work / article_id / "clean.docx"
+
+
+def article_text_path(issue: IssueFolder, article: Article) -> Path:
+    """Editable working document for a Word article or a reconstructed PDF."""
+    if article.source_kind == "pdf" and article.extracted_file:
+        return issue.path / article.extracted_file
+    return clean_word_path(issue, article.id)
 
 
 def import_files(issue: IssueFolder, settings: IssueSettings, paths: list[Path],
@@ -117,16 +125,14 @@ def _import_pdf(settings: IssueSettings, copied: Path, article: Article, work: P
     article.source_kind = "pdf"
     article.mode = MODE_PDF
     report = check_pdf(copied)
-    if settings.layout.ocr_scanned_pdfs:
-        ocr_copy = make_searchable(copied, work / "ocr-searchable.pdf", settings.layout.ocr_languages)
-        article.processed_file = str(ocr_copy.relative_to(work.parents[1])).replace("\\", "/")
-        report = check_pdf(ocr_copy)
-        if report.ok:
-            article.warnings.append("OCR used a searchable working copy; the submitted PDF is preserved.")
     if not report.ok:
-        if "no readable text" in report.problem.lower() and not settings.layout.ocr_scanned_pdfs:
-            raise ValueError(report.problem + " Enable scanned-PDF OCR in Layout → Page and fonts to process it.")
+        if "no readable text" in report.problem.lower():
+            article.pdf_text_status = "ocr_required"
+            article.page_count = report.pages
+            article.warnings.append("Scanned PDF detected. Use Review → Step 1 to OCR and reconstruct its text/layout.")
+            return
         raise ValueError(report.problem)
+    article.pdf_text_status = "ocr_required" if report.requires_ocr else "searchable"
     article.page_count = report.pages
     suggestions = report.suggestions
     article.title = suggestions.get("title", "")
@@ -135,6 +141,8 @@ def _import_pdf(settings: IssueSettings, copied: Path, article: Article, work: P
     article.abstract = suggestions.get("abstract", "")
     article.warnings.extend(report.warnings)
     article.warnings.append("PDF article: title, authors and abstract are only suggestions. Please check them.")
+    if report.requires_ocr:
+        article.warnings.append("Some pages need OCR. Use Review → Step 1 to OCR this PDF and reconstruct its layout.")
     target_width, _ = PAPER_SIZES_MM[settings.layout.page_size]
     if report.width_mm and abs(report.width_mm - target_width) > 2:
         factor = min(target_width / report.width_mm, 1.0)
@@ -149,6 +157,52 @@ def _import_pdf(settings: IssueSettings, copied: Path, article: Article, work: P
 
 def reanalyse(issue: IssueFolder, article: Article) -> None:
     """Label the Word article again from scratch (after the rules change)."""
-    clean = clean_word_path(issue, article.id)
+    clean = article_text_path(issue, article)
     article.blocks, article.flags, _ = analyze_word(clean)
     fill_details(article, clean)
+
+
+def prepare_pdf_text(issue: IssueFolder, settings: IssueSettings, article: Article,
+                     progress: Callable[[str], None] | None = None) -> Article:
+    """Stage 1: OCR if required, then reconstruct searchable PDF text/layout for review."""
+    if article.source_kind != "pdf":
+        raise ValueError("Choose a PDF article for text extraction.")
+    source = issue.path / (article.processed_file or article.source_file)
+    if article.pdf_text_status == "ocr_required":
+        if progress:
+            progress("OCR is reading the scanned PDF…")
+        ocr_copy = make_searchable(source, issue.work / article.id / "ocr-searchable.pdf",
+                                   settings.layout.ocr_languages or "eng")
+        article.processed_file = str(ocr_copy.relative_to(issue.path)).replace("\\", "/")
+        source = ocr_copy
+        report = check_pdf(source)
+        if not report.ok:
+            raise ValueError(report.problem or "OCR did not produce readable text.")
+        article.pdf_text_status = "ocr_complete"
+        article.warnings.append("OCR text is available in a searchable working copy; the submitted PDF is unchanged.")
+    elif article.pdf_text_status not in ("searchable", "ocr_complete", "extracted"):
+        report = check_pdf(source)
+        if not report.ok:
+            raise ValueError(report.problem)
+        article.pdf_text_status = "searchable"
+
+    if progress:
+        progress("Reconstructing text and page layout for review…")
+    target = issue.work / article.id / "extracted-layout.docx"
+    flags, warnings = extract_layout_pdf(source, target)
+    article.extracted_file = str(target.relative_to(issue.path)).replace("\\", "/")
+    article.pdf_text_status = "extracted"
+    article.page_count = check_pdf(source).pages
+    old_details = (article.title, list(article.authors), article.abstract, list(article.keywords), article.subtitle)
+    article.blocks, detected_flags, _ = analyze_word(target)
+    fill_details(article, target)
+    article.title = old_details[0] or article.title
+    article.authors = old_details[1] or article.authors
+    article.abstract = old_details[2] or article.abstract
+    article.keywords = old_details[3] or article.keywords
+    article.subtitle = old_details[4] or article.subtitle
+    article.flags = sorted(set(flags + detected_flags))
+    article.warnings.extend(w for w in warnings if w not in article.warnings)
+    article.warnings.append("PDF text/layout draft created. Compare it with the original before applying issue style.")
+    issue.save_article(article)
+    return article

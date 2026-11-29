@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+- Added a two-stage PDF workflow: OCR scanned pages per article, extract text into an editable layout draft, review it, then apply the issue-wide style. Submitted PDFs remain unchanged.
+- Made issue-wide typography easier to find under Layout → Issue-wide fonts, including body size, heading font and per-script font/size mappings.
+- Added cover options to keep the journal name on one line and combine volume, issue, month and year into one line, reflected in the live preview and generated cover.
+- Prevented mouse-wheel scrolling from changing numeric fields and closed dropdowns throughout the application.
+- Reworked Export into a compact Outputs strip above equally sized, side-by-side Checks and Results panes.
+- Made the article details window fit the available screen height and scroll its form while keeping the title bar and actions visible.
+
 ## 0.4.2
 
 - Added issue-wide font and size normalization for Word articles, with per-script font and size settings for bilingual issues.
@@ -28,4 +37,4 @@
 
 ## Earlier releases
 
-See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.4.2.
+See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.5.0.

@@ -100,6 +100,10 @@ def _check_article(a: Article, s: IssueSettings, issue_folder: IssueFolder | Non
     if a.import_status != "ok":
         out.append(Finding("warning", where, f"Could not be imported and will be left out: {a.import_message}"))
         return out
+    if a.source_kind == "pdf" and a.pdf_text_status == "ocr_required":
+        out.append(Finding("error", where, "Scanned or partially scanned PDF needs OCR and text/layout extraction. "
+                                           "Open Review and run Step 1."))
+        return out
     if not a.title.strip():
         out.append(Finding("error", where, "The article has no title."))
     if not any(x.name.strip() for x in a.authors):

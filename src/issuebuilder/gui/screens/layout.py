@@ -6,7 +6,7 @@ from html import escape
 from pathlib import Path
 
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFontComboBox, QFormLayout, QGridLayout, QGroupBox,
-                               QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QTabWidget, QTextBrowser,
+                               QHBoxLayout, QLabel, QPushButton, QScrollArea, QTabWidget, QTextBrowser,
                                QTextEdit, QVBoxLayout, QWidget)
 
 from ...settings.models import ANY, LEFT, RIGHT, LayoutSettings
@@ -86,6 +86,7 @@ class LayoutScreen(QWidget):
         self.body_font = font_box("Liberation Serif")
         self.heading_font = font_box("Liberation Sans")
         self.indic_font = font_box("Noto Serif Malayalam")
+        self.body_size = spin(11, 5, 40, 0.5, 1, " pt", click_only=True)
         self.script_choice = combo([(script, script) for script in SUPPORTED_SCRIPTS])
         self.script_font_choice = font_box("Noto Serif Malayalam")
         self.script_size_choice = spin(11, 5, 40, 0.5, 1, " pt", click_only=True)
@@ -107,7 +108,7 @@ class LayoutScreen(QWidget):
         self.font_profile = combo([("custom", "Custom fonts")] +
                                   [(key, label) for key, label in FONT_PROFILE_LABELS.items()])
         self.font_profile.currentIndexChanged.connect(self.apply_font_profile)
-        page = QGroupBox("Page and fonts")
+        page = QGroupBox("Page setup")
         page_form = QFormLayout(page)
         size_row = QHBoxLayout()
         size_row.addWidget(self.page_size)
@@ -117,36 +118,31 @@ class LayoutScreen(QWidget):
         page_form.addRow(note("Booklet choices place two pages side by side and use staple binding for print exports. "
                               "Choose A5 pages for an A4 sheet, or A4 pages for an A3 sheet. "
                               "‘Use binding choice’ follows the setting in Cover and print."))
-        page_form.addRow("Font profile", self.font_profile)
-        page_form.addRow("Body font", self.body_font)
-        page_form.addRow("Headings font", self.heading_font)
-        page_form.addRow("Font for Indian scripts", self.indic_font)
-        page_form.addRow(font_mapping)
+
+        typography = QGroupBox("Issue-wide typography")
+        typography_form = QFormLayout(typography)
+        typography_form.addRow(note("These settings are in Layout → Issue-wide fonts. They apply to all Word articles, "
+                                    "and to PDF articles after Step 2 in Review."))
+        typography_form.addRow("Font profile", self.font_profile)
+        typography_form.addRow("Body font (Latin text)", self.body_font)
+        typography_form.addRow("Body text size", self.body_size)
+        typography_form.addRow("Headings font", self.heading_font)
+        typography_form.addRow("Default Indian-script font", self.indic_font)
+        typography_form.addRow(font_mapping)
         self.enforce_typography = QCheckBox("Apply issue fonts and sizes to all imported Word articles")
         self.enforce_typography.setChecked(True)
-        page_form.addRow(self.enforce_typography)
-        page_form.addRow(note("When enabled, original Word formatting is replaced so every article follows this "
-                              "issue's typography. Latin text uses Body font and Body text size; set each additional "
-                              "script here. For bilingual issues, map both scripts."))
-        self.ocr_scanned_pdfs = QCheckBox("Run OCR on scanned PDF articles during import")
-        self.ocr_languages = QLineEdit("eng")
-        self.ocr_languages.setPlaceholderText("eng or eng+mal")
-        ocr_row = QHBoxLayout()
-        ocr_row.addWidget(self.ocr_scanned_pdfs)
-        ocr_row.addWidget(QLabel("Tesseract languages"))
-        ocr_row.addWidget(self.ocr_languages, 1)
-        page_form.addRow(ocr_row)
-        page_form.addRow(note("OCR applies to image-only PDFs. It requires OCRmyPDF, Tesseract and the selected "
-                              "Tesseract language data. It creates a searchable copy while preserving the submitted "
-                              "PDF's appearance; PDF typography itself is not restyled."))
+        typography_form.addRow(self.enforce_typography)
+        typography_form.addRow(note("Latin text uses Body font and Body text size. Select each additional script, "
+                                    "then choose its font and body size. Bilingual articles can map both scripts."))
 
         self.preview = QTextEdit()
         self.preview.setReadOnly(True)
         self.preview.setFixedHeight(150)
         self.preview.setStyleSheet("background: #ffffff;")
-        page_form.addRow("Preview", self.preview)
+        typography_form.addRow("Typography preview", self.preview)
 
-        self.sizes = {key: spin(8, 5, 40, 0.5, 1, " pt", click_only=True) for key, _ in SIZES}
+        self.sizes = {key: spin(8, 5, 40, 0.5, 1, " pt", click_only=True)
+                      for key, _ in SIZES if key != "body_pt"}
         sizes = QGroupBox("Type sizes")
         grid = QGridLayout(sizes)
         self.restore_defaults_button = QPushButton("Restore default sizes and margins")
@@ -154,7 +150,7 @@ class LayoutScreen(QWidget):
         self.restore_defaults_button.clicked.connect(self.reset_profile)
         grid.addWidget(note("Point sizes change by typing a value or clicking the arrows."), 0, 0, 1, 4)
         grid.addWidget(self.restore_defaults_button, 0, 4, 1, 2)
-        for n, (key, label) in enumerate(SIZES):
+        for n, (key, label) in enumerate((item for item in SIZES if item[0] != "body_pt")):
             row = n // 2 + 1
             grid.addWidget(QLabel(label), row, (n % 2) * 2)
             grid.addWidget(self.sizes[key], row, (n % 2) * 2 + 1)
@@ -243,7 +239,8 @@ class LayoutScreen(QWidget):
             return scroll
 
         tabs = QTabWidget()
-        tabs.addTab(scroll_tab(page), "Page and fonts")
+        tabs.addTab(scroll_tab(page), "Page setup")
+        tabs.addTab(scroll_tab(typography), "Issue-wide fonts")
         tabs.addTab(scroll_tab(sizes), "Type sizes")
         tabs.addTab(scroll_tab(margins), "Margins")
         tabs.addTab(scroll_tab(headers), "Headers")
@@ -267,7 +264,7 @@ class LayoutScreen(QWidget):
             except AttributeError:
                 widget.toggled.connect(self._mark_dirty)
                 widget.toggled.connect(self.update_page_preview)
-        for widget in list(self.sizes.values()) + list(self.margins.values()):
+        for widget in [self.body_size, *self.sizes.values(), *self.margins.values()]:
             widget.valueChanged.connect(self._mark_dirty)
             widget.valueChanged.connect(self.update_page_preview)
         self.first_arabic.valueChanged.connect(self._mark_dirty)
@@ -283,6 +280,7 @@ class LayoutScreen(QWidget):
 
         for widget in (self.page_size, self.body_font, self.heading_font, self.indic_font):
             widget.currentIndexChanged.connect(self.update_preview)
+        self.body_size.valueChanged.connect(self.update_preview)
         for widget in self.sizes.values():
             widget.valueChanged.connect(self.update_preview)
 
@@ -298,7 +296,7 @@ class LayoutScreen(QWidget):
         try:
             body_font = self.body_font.currentText().strip() or "Serif"
             heading_font = self.heading_font.currentText().strip() or body_font
-            body_pt = self.sizes["body_pt"].value()
+            body_pt = self.body_size.value()
             h1_pt = self.sizes["h1_pt"].value()
         except Exception:
             return
@@ -325,7 +323,7 @@ class LayoutScreen(QWidget):
         esc = lambda value: escape(str(value or ""))
         body_font = esc(self.body_font.currentText() or settings.layout.body_font)
         heading_font = esc(self.heading_font.currentText() or settings.layout.heading_font)
-        size = self.sizes["body_pt"].value()
+        size = self.body_size.value()
         logo = journal_folder.logo_path(journal)
         logo_html = (f"<img src='{logo.resolve().as_uri()}' style='max-width:110px; max-height:70px; margin:8px 0 18px'>"
                      if logo and logo.is_file() and selected == "title_page" else "")
@@ -398,9 +396,8 @@ class LayoutScreen(QWidget):
         self.body_font.setCurrentText(l.body_font)
         self.heading_font.setCurrentText(l.heading_font)
         self.indic_font.setCurrentText(l.indic_font)
+        self.body_size.setValue(l.body_pt)
         self.enforce_typography.setChecked(l.enforce_journal_typography)
-        self.ocr_scanned_pdfs.setChecked(l.ocr_scanned_pdfs)
-        self.ocr_languages.setText(l.ocr_languages)
         self.show_script_font()
         profile = next((key for key, fonts in FONT_PROFILES.items()
                         if fonts == (l.body_font, l.heading_font, l.indic_font)), "custom")
@@ -486,9 +483,8 @@ class LayoutScreen(QWidget):
         l.body_font = self.body_font.currentText().strip() or l.body_font
         l.heading_font = self.heading_font.currentText().strip() or l.heading_font
         l.indic_font = self.indic_font.currentText().strip() or l.indic_font
+        l.body_pt = self.body_size.value()
         l.enforce_journal_typography = self.enforce_typography.isChecked()
-        l.ocr_scanned_pdfs = self.ocr_scanned_pdfs.isChecked()
-        l.ocr_languages = self.ocr_languages.text().strip() or "eng"
         for key, box in self.sizes.items():
             setattr(l, key, box.value())
         for key, box in self.margins.items():

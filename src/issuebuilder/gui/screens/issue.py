@@ -7,9 +7,9 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QSettings
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
-                               QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+                               QFormLayout, QFrame, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout, QWidget, QMessageBox)
+                               QScrollArea, QVBoxLayout, QWidget, QMessageBox)
 
 from ...importers.convert import SUPPORTED, import_files, reanalyse
 from ...settings.models import (ANY, ARTICLE_TYPES, LEFT, MODE_JOURNAL, MODE_ORIGINAL, MODE_PDF, MONTHS,
@@ -54,9 +54,8 @@ class ArticleDialog(QDialog):
         geometry = self._settings.value("article_dialog_geometry")
         if geometry:
             self.restoreGeometry(geometry)
-        else:
-            self.resize(820, 760)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 10)
         form = QFormLayout()
         self.type = combo([(t, t) for t in ARTICLE_TYPES], article.type)
         self.title = QPlainTextEdit(article.title)
@@ -120,7 +119,9 @@ class ArticleDialog(QDialog):
         modes = [(MODE_JOURNAL, "Journal style (restyled in the journal template)"),
                  (MODE_ORIGINAL, "Author's style (unless issue-wide typography is enabled)")]
         if article.source_kind == "pdf":
-            modes = [(MODE_PDF, "PDF as sent (scaled to the page size if needed)")]
+            modes = [(MODE_PDF, "Original PDF (scaled to the page size if needed)")]
+            if article.extracted_file:
+                modes.append((MODE_JOURNAL, "Extracted text (apply issue style)"))
         self.mode = combo(modes, article.mode)
         self.starts_on = combo([(RIGHT, "Right-hand page"), (LEFT, "Left-hand page"), (ANY, "Any page")],
                                article.starts_on)
@@ -128,16 +129,45 @@ class ArticleDialog(QDialog):
         self.stamp.setChecked(article.stamp_numbers)
         self.status = combo(list(STATUS_LABELS.items()), article.review_status)
         form.addRow("Layout", self.mode)
+        if article.source_kind == "pdf":
+            stage = ("Scanned PDF: OCR and text/layout extraction are required. Use Step 1 in Review."
+                     if article.pdf_text_status == "ocr_required" else
+                     "Text/layout draft is ready. Compare it with the original, then choose Extracted text to apply issue style."
+                     if article.extracted_file else
+                     "Searchable PDF: use Step 1 in Review to extract its text and approximate page layout.")
+            form.addRow("PDF preparation", note(stage))
         form.addRow("Starts on", self.starts_on)
         form.addRow("", self.stamp)
         form.addRow("Review status", self.status)
-        layout.addLayout(form)
+        content = QWidget()
+        form_layout = QVBoxLayout(content)
+        form_layout.setContentsMargins(2, 2, 8, 2)
+        form_layout.addLayout(form)
         if article.warnings:
-            layout.addWidget(note("Notes: " + " • ".join(article.warnings)))
+            form_layout.addWidget(note("Notes: " + " • ".join(article.warnings)))
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+        # Keep the native title bar and bottom actions on screen even on short
+        # displays; the form itself scrolls instead of growing off-screen.
+        screen = self.screen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            width = max(360, min(820, available.width() - 32))
+            height = max(320, min(760, available.height() - 64))
+            self.resize(width, height)
+            frame = self.frameGeometry()
+            frame.moveCenter(available.center())
+            frame.moveTop(max(available.top(), frame.top()))
+            frame.moveLeft(max(available.left(), min(frame.left(), available.right() - frame.width() + 1)))
+            self.move(frame.topLeft())
 
         self._update_orcid_marks()
 
@@ -384,6 +414,12 @@ class IssueScreen(QWidget):
                 pages += " (old)"
             values = [str(n), a.title or a.source_name, a.author_names, a.type, MODE_LABELS.get(a.mode, a.mode),
                       pages, STATUS_LABELS.get(a.review_status, a.review_status)]
+            if a.source_kind == "pdf" and a.pdf_text_status == "ocr_required":
+                values[6] = "OCR required"
+            elif a.source_kind == "pdf" and a.extracted_file and a.mode != MODE_JOURNAL:
+                values[6] = "Review extracted layout"
+            elif a.source_kind == "pdf" and a.pdf_text_status == "searchable":
+                values[6] = "Text ready to extract"
             if a.import_status != "ok":
                 values[6] = "Import failed"
                 problems.append(f"{a.source_name}: {a.import_message}")
@@ -395,7 +431,8 @@ class IssueScreen(QWidget):
                     item.setForeground(QBrush(QColor("#64748b")))
                 if a.import_status != "ok":
                     item.setForeground(QBrush(QColor("#b00020")))
-                elif a.review_status == "needs_review" and col == 6:
+                elif (a.review_status == "needs_review" or values[6] in ("OCR required", "Review extracted layout",
+                                                                           "Text ready to extract")) and col == 6:
                     item.setForeground(QBrush(QColor("#a65e00")))
                 self.table.setItem(row, col, item)
         estimated_pages = sum(a.page_count for a in self.articles if a.page_count)
@@ -533,8 +570,9 @@ class IssueScreen(QWidget):
 
     def reanalyse(self) -> None:
         article = self.selected()
-        if article is None or article.source_kind != "word" or article.import_status != "ok":
-            info(self, "Re-analyse", "Choose a Word article that imported correctly.")
+        if article is None or not (article.source_kind == "word" or article.extracted_file) \
+                or article.import_status != "ok":
+            info(self, "Re-analyse", "Choose a Word article or an extracted PDF draft.")
             return
         if ask(self, "Re-analyse", "Label this article again from scratch? Your corrections on the Review "
                                    "screen and the details will be replaced."):

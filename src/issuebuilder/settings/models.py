@@ -117,7 +117,6 @@ class LayoutSettings(Record):
     script_fonts: dict[str, str] = field(default_factory=dict)
     script_sizes: dict[str, float] = field(default_factory=dict)
     enforce_journal_typography: bool = True
-    ocr_scanned_pdfs: bool = False
     ocr_languages: str = "eng"
     body_pt: float = 11
     line_pt: float = 14
@@ -205,6 +204,8 @@ class CoverSettings(Record):
     logo_image: str = ""
     logo_position: str = "top_right"
     details_position: str = "middle"
+    journal_name_single_line: bool = True
+    issue_details_one_line: bool = True
     detail_positions: dict[str, str] = field(default_factory=lambda: {
         "journal_name": "top", "issue_name": "top", "volume": "top", "issue_number": "top",
         "month": "top", "year": "top", "publisher": "bottom", "website": "bottom",
@@ -284,7 +285,9 @@ class Article(Record):
     id: str = ""
     source_file: str = ""      # relative to the issue folder, inside originals/
     processed_file: str = ""   # optional OCR searchable PDF copy relative to the issue folder
+    extracted_file: str = ""   # reconstructed editable text/layout draft for a submitted PDF
     source_kind: str = ""      # "word" or "pdf"
+    pdf_text_status: str = ""  # searchable, ocr_required, ocr_complete or extracted
     source_name: str = ""      # the file name the author sent
     source_hash: str = ""      # SHA-256, to catch the same article in two issues
     type: str = "Research article"

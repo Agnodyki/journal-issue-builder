@@ -6,6 +6,12 @@ from .. import __version__
 
 
 RELEASES = [
+    ("0.5.0", "PDF text workflow and interface refinements",
+     "Added per-PDF OCR, editable text/layout extraction and a separate issue-style stage while preserving the "
+     "submitted PDF; made issue-wide fonts easier to find; added one-line journal and issue metadata cover settings; "
+     "prevented mouse-wheel changes to numeric fields and closed dropdowns throughout the app; reorganized Export "
+     "into a compact outputs strip and side-by-side Checks and Results panes; and made the article details dialog "
+     "scroll within the available screen."),
     ("0.4.2", "Typography, OCR and export refinements",
      "Added issue-wide fonts and sizes for Word articles with per-script settings for bilingual issues; added "
      "optional OCR for scanned PDFs; made article opening-page headers journal-only and separated citations; "

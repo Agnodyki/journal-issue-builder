@@ -4,15 +4,15 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
+from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-                               QMessageBox, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
+                               QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
                                QScrollArea, QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 
 from ...books.export import export_book
 from ...books.models import Book, Contributor, isbn13_valid
 from ...books.storage import BookFolder, BookLibrary
-from ..common import Worker, combo, error, info, note, open_folder, set_combo
+from ..common import ClickOnlyComboBox, ClickOnlySpinBox, Worker, combo, error, info, note, open_folder, set_combo
 
 
 class NewBookDialog(QDialog):
@@ -21,7 +21,7 @@ class NewBookDialog(QDialog):
         self.setWindowTitle("Create a book")
         form = QFormLayout(self)
         self.title = QLineEdit()
-        self.kind = QComboBox(); self.kind.addItem("Edited volume", "edited"); self.kind.addItem("Authored monograph", "monograph")
+        self.kind = ClickOnlyComboBox(); self.kind.addItem("Edited volume", "edited"); self.kind.addItem("Authored monograph", "monograph")
         form.addRow("Book title", self.title); form.addRow("Book type", self.kind)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); form.addRow(buttons)
@@ -41,7 +41,7 @@ class BooksScreen(QWidget):
         self.location = QLabel("No book library selected")
         choose = QPushButton("Choose book library…"); choose.clicked.connect(self.choose_library)
         new = QPushButton("New book…"); new.clicked.connect(self.new_book)
-        self.books = QComboBox(); self.books.currentIndexChanged.connect(self.select_book)
+        self.books = ClickOnlyComboBox(); self.books.currentIndexChanged.connect(self.select_book)
         bar.addWidget(self.location, 1); bar.addWidget(choose); bar.addWidget(new); root.addLayout(bar)
         root.addWidget(QLabel("Book:") ); root.addWidget(self.books)
 
@@ -93,9 +93,9 @@ class BooksScreen(QWidget):
                   ("copyright_holder", "Copyright holder"), ("copyright_statement", "Copyright statement")]
         for key, label in labels:
             field = QLineEdit(); self.fields[key] = field; form.addRow(label, field)
-        self.year = QSpinBox(); self.year.setRange(1450, 2200); form.addRow("Publication year", self.year)
-        self.copyright_year = QSpinBox(); self.copyright_year.setRange(1450, 2200); form.addRow("Copyright year", self.copyright_year)
-        self.trim = QComboBox(); self.trim.addItems(["A5", "A4"]); form.addRow("Trim size", self.trim)
+        self.year = ClickOnlySpinBox(); self.year.setRange(1450, 2200); form.addRow("Publication year", self.year)
+        self.copyright_year = ClickOnlySpinBox(); self.copyright_year.setRange(1450, 2200); form.addRow("Copyright year", self.copyright_year)
+        self.trim = ClickOnlyComboBox(); self.trim.addItems(["A5", "A4"]); form.addRow("Trim size", self.trim)
         self.logo_position = combo([("top_left", "Top left"), ("top_right", "Top right"),
                                     ("middle", "Middle"), ("watermark", "Watermark")])
         self.logo_label = QLabel("No logo selected")

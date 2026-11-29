@@ -9,15 +9,15 @@ from datetime import datetime
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QPixmap, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout,
-                               QHeaderView, QLabel, QPushButton, QPlainTextEdit, QScrollArea, QSplitter,
+                               QHeaderView, QLabel, QLineEdit, QPushButton, QPlainTextEdit, QScrollArea, QSplitter,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ...analyzer.blocks import fill_details
 from ...analyzer.rules import LABELS, LOW_CONFIDENCE
 from ...builder.article import article_pdf_path, build_articles
-from ...importers.convert import clean_word_path
-from ...settings.models import Block
-from ..common import AppState, Worker, combo, error, info, note, set_combo
+from ...importers.convert import article_text_path, prepare_pdf_text
+from ...settings.models import MODE_JOURNAL, Block
+from ..common import AppState, ClickOnlyComboBox, Worker, ask, combo, error, info, note, open_file, set_combo
 from .issue import ArticleDialog, STATUS_LABELS
 
 LABEL_NAMES = {
@@ -44,6 +44,7 @@ class ReviewScreen(QWidget):
         self.state = state
         self.article = None
         self.worker: Worker | None = None
+        self.pdf_worker: Worker | None = None
         self.loading = False
         self.preview_timer = QTimer(self)
         self.preview_timer.setSingleShot(True)
@@ -51,7 +52,7 @@ class ReviewScreen(QWidget):
         self.preview_timer.timeout.connect(self.update_preview)
         self._preview_page_pixmaps: list[tuple[QLabel, QPixmap]] = []
 
-        self.picker = QComboBox()
+        self.picker = ClickOnlyComboBox()
         self.picker.currentIndexChanged.connect(self.pick)
         self.status = combo(list(STATUS_LABELS.items()))
         self.status.currentIndexChanged.connect(self.status_changed)
@@ -64,6 +65,29 @@ class ReviewScreen(QWidget):
         top.addWidget(QLabel("Status"))
         top.addWidget(self.status)
         top.addWidget(self.details_button)
+
+        self.pdf_step1 = QPushButton("Step 1: OCR / extract and map layout")
+        self.pdf_step1.clicked.connect(self.prepare_selected_pdf)
+        self.pdf_open_draft = QPushButton("Open extracted draft")
+        self.pdf_open_draft.clicked.connect(self.open_extracted_draft)
+        self.pdf_step2 = QPushButton("Step 2: Apply issue style")
+        self.pdf_step2.clicked.connect(self.apply_issue_style_to_pdf)
+        self.pdf_ocr_languages = QLineEdit("eng")
+        self.pdf_ocr_languages.setMaximumWidth(130)
+        self.pdf_ocr_languages.setPlaceholderText("eng+mal")
+        self.pdf_info = note("")
+        self.pdf_workflow = QWidget()
+        pdf_workflow_layout = QVBoxLayout(self.pdf_workflow)
+        pdf_workflow_layout.setContentsMargins(0, 0, 0, 0)
+        pdf_buttons = QHBoxLayout()
+        pdf_buttons.addWidget(self.pdf_step1)
+        pdf_buttons.addWidget(self.pdf_open_draft)
+        pdf_buttons.addWidget(self.pdf_step2)
+        pdf_buttons.addWidget(QLabel("OCR language(s)"))
+        pdf_buttons.addWidget(self.pdf_ocr_languages)
+        pdf_workflow_layout.addLayout(pdf_buttons)
+        pdf_workflow_layout.addWidget(self.pdf_info)
+        self.pdf_workflow.setVisible(False)
 
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Label", "Confidence", "Text"])
@@ -152,6 +176,7 @@ class ReviewScreen(QWidget):
 
         layout = QVBoxLayout(self)
         layout.addLayout(top)
+        layout.addWidget(self.pdf_workflow)
         layout.addWidget(splitter, 1)
 
         # Keyboard shortcuts for the most common labels.
@@ -202,6 +227,7 @@ class ReviewScreen(QWidget):
             self.article = None
             self.table.setRowCount(0)
             self.details_button.setEnabled(False)
+            self.pdf_workflow.setVisible(False)
             return
         self.article = self.state.issue.load_article(article_id)
         self.details_button.setEnabled(self.article is not None)
@@ -210,10 +236,90 @@ class ReviewScreen(QWidget):
         self.loading = False
         self.fill_table()
         if self.article.source_kind == "pdf":
-            self.preview_info.setText("PDF article: it is inserted as sent. Check its title and authors with "
-                                      "'Edit title and authors'. Text extracted from PDF files, especially "
-                                      "some Malayalam PDFs, may be unreadable.")
-            self.table.setEnabled(False)
+            self.pdf_workflow.setVisible(True)
+            self.pdf_step1.setEnabled(not (self.pdf_worker is not None and self.pdf_worker.isRunning()))
+            self.pdf_step1.setText("Step 1: OCR and extract" if self.article.pdf_text_status == "ocr_required"
+                                   else "Step 1: Extract text and layout")
+            self.pdf_ocr_languages.setText(self.state.issue.load().layout.ocr_languages or "eng")
+            self.pdf_ocr_languages.setEnabled(self.article.pdf_text_status == "ocr_required")
+            self.pdf_open_draft.setEnabled(bool(self.article.extracted_file))
+            self.pdf_step2.setEnabled(bool(self.article.extracted_file) and self.article.mode != MODE_JOURNAL)
+            if self.article.pdf_text_status == "ocr_required":
+                message = ("Scanned PDF detected. Step 1 will OCR this article only, then reconstruct its text and "
+                           "approximate page layout. OCR requires OCRmyPDF and Tesseract to be installed. "
+                           "The submitted PDF remains unchanged.")
+            elif self.article.extracted_file:
+                message = ("Stage 1 complete. Open and compare the extracted layout draft with the original PDF. "
+                           "Then use Step 2 to create the issue-styled version.")
+            else:
+                message = ("Searchable PDF detected. Step 1 will extract its text and approximate page layout; "
+                           "OCR is not needed for this article.")
+            self.pdf_info.setText(message)
+            self.preview_info.setText("PDF articles remain unchanged until you apply the extracted text in Step 2.")
+        else:
+            self.pdf_workflow.setVisible(False)
+
+    def prepare_selected_pdf(self) -> None:
+        if self.article is None or self.state.issue is None or self.article.source_kind != "pdf":
+            return
+        if self.pdf_worker is not None and self.pdf_worker.isRunning():
+            return
+        if self.article.extracted_file and not ask(
+            self, "Rebuild extracted draft?",
+            "This will replace the extracted DOCX draft. Any manual edits in that draft will be lost. Continue?",
+        ):
+            return
+        issue = self.state.issue
+        article_id = self.article.id
+        settings = issue.load()
+        settings.layout.ocr_languages = self.pdf_ocr_languages.text().strip() or "eng"
+        issue.save(settings)
+
+        def job(progress):
+            return prepare_pdf_text(issue, settings, issue.load_article(article_id), progress)
+
+        self.pdf_step1.setEnabled(False)
+        self.pdf_info.setText("Preparing PDF text and layout…")
+        self.pdf_worker = Worker(job, self)
+        self.pdf_worker.progress.connect(self.pdf_info.setText)
+        self.pdf_worker.finished_ok.connect(self.pdf_prepared)
+        self.pdf_worker.failed.connect(self.pdf_prepare_failed)
+        self.pdf_worker.start()
+
+    def pdf_prepared(self, article) -> None:
+        if self.state.issue is not None:
+            settings = self.state.issue.load()
+            settings.pages_up_to_date = False
+            self.state.issue.save(settings)
+        self.article = article
+        self.state.data_changed.emit()
+        self.pdf_step1.setEnabled(True)
+        self.pdf_open_draft.setEnabled(True)
+        self.pdf_step2.setEnabled(article.mode != MODE_JOURNAL)
+        self.pdf_info.setText("Stage 1 complete. Review the reconstructed layout and restore any marked figures or tables.")
+        self.fill_table()
+
+    def pdf_prepare_failed(self, text: str) -> None:
+        self.pdf_step1.setEnabled(True)
+        self.pdf_info.setText("PDF preparation did not complete. The original PDF is unchanged.")
+        error(self, "PDF text preparation", text)
+
+    def open_extracted_draft(self) -> None:
+        if self.article is None or self.state.issue is None or not self.article.extracted_file:
+            return
+        open_file(self.state.issue.path / self.article.extracted_file)
+
+    def apply_issue_style_to_pdf(self) -> None:
+        if self.article is None or self.state.issue is None or not self.article.extracted_file:
+            return
+        self.article.mode = MODE_JOURNAL
+        self.state.issue.save_article(self.article)
+        settings = self.state.issue.load()
+        settings.pages_up_to_date = False
+        self.state.issue.save(settings)
+        self.state.data_changed.emit()
+        self.pdf_step2.setEnabled(False)
+        self.preview_info.setText("Issue style selected. Update preview to inspect the reflowed article.")
 
     def edit_article_details(self) -> None:
         if self.article is None or self.state.issue is None:
@@ -225,7 +331,7 @@ class ReviewScreen(QWidget):
 
     def fill_table(self) -> None:
         self.loading = True
-        self.table.setEnabled(self.article.source_kind == "word")
+        self.table.setEnabled(self.article.source_kind == "word" or bool(self.article.extracted_file))
         self.table.setRowCount(0)
         uncertain_rows = 0
         for row, block in enumerate(self.article.blocks):
@@ -315,7 +421,7 @@ class ReviewScreen(QWidget):
         })
 
     def merge_selected(self) -> None:
-        if self.article is None or self.article.source_kind != "word" or self.article.mode != "journal":
+        if self.article is None or not (self.article.source_kind == "word" or self.article.extracted_file):
             return
         rows = sorted({index.row() for index in self.table.selectedIndexes()})
         if len(rows) < 2 or rows != list(range(rows[0], rows[-1] + 1)):
@@ -338,7 +444,7 @@ class ReviewScreen(QWidget):
         self.preview_timer.start()
 
     def edit_selected(self) -> None:
-        if self.article is None or self.article.source_kind != "word" or self.article.mode != "journal":
+        if self.article is None or not (self.article.source_kind == "word" or self.article.extracted_file):
             return
         rows = sorted({index.row() for index in self.table.selectedIndexes()})
         if len(rows) != 1:
@@ -402,9 +508,9 @@ class ReviewScreen(QWidget):
         self.state.data_changed.emit()
 
     def apply_labels(self) -> None:
-        if self.article is None or self.article.source_kind != "word":
+        if self.article is None or not (self.article.source_kind == "word" or self.article.extracted_file):
             return
-        fill_details(self.article, clean_word_path(self.state.issue, self.article.id))
+        fill_details(self.article, article_text_path(self.state.issue, self.article))
         self.save()
         info(self, "Details updated",
              f"Title: {self.article.title}\nAuthors: {self.article.author_names or '(none)'}\n"

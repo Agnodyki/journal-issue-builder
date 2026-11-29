@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout
 
 from .. import __version__
 from ..tools.libreoffice import LIBREOFFICE
-from .common import AppState, error, open_folder
+from .common import AppState, ClickOnlyComboBox, error, open_folder
 from .about import AboutDialog
 from .screens.books import BooksScreen
 from .screens.cover_print import CoverPrintScreen
@@ -104,7 +104,7 @@ class MainWindow(QMainWindow):
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
         self.journal_label = QLabel()
-        self.issue_box = QComboBox()
+        self.issue_box = ClickOnlyComboBox()
         self.issue_box.setMinimumWidth(320)
         self.issue_box.activated.connect(self.issue_chosen)
         new_issue = QPushButton("New issue…")

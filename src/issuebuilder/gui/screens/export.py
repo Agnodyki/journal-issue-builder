@@ -4,35 +4,15 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFormLayout, QGroupBox, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QGridLayout, QGroupBox, QHBoxLayout,
                                QHeaderView, QLabel, QPlainTextEdit, QProgressBar, QPushButton,
-                               QScrollArea, QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem,
+                               QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
 from ...checks.validation import check_issue
 from ...outputs.export import run_export
 from ...tools.ghostscript import pdfa_support
 from ..common import AppState, Worker, ask, error, int_spin, open_file, open_folder
-
-
-class OptionRow(QWidget):
-    def __init__(self, title: str, description: str = ""):
-        super().__init__()
-        self.box = QCheckBox(title)
-        self.description = QLabel(description)
-        self.description.setWordWrap(True)
-        self.description.setStyleSheet("color: #64748b; font-weight: 400; margin-left: 22px;")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(2)
-        layout.addWidget(self.box)
-        if description:
-            layout.addWidget(self.description)
-
-    def setEnabled(self, enabled: bool) -> None:  # noqa: N802
-        self.box.setEnabled(enabled)
-        self.description.setEnabled(enabled)
-        super().setEnabled(enabled)
 
 
 class ExportScreen(QWidget):
@@ -42,57 +22,39 @@ class ExportScreen(QWidget):
         self.worker: Worker | None = None
 
         outputs = QGroupBox("Outputs")
-        outputs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        out_layout = QVBoxLayout(outputs)
-        out_layout.setSpacing(10)
-
-        out_layout.addWidget(QLabel("<b>Electronic</b>"))
-        electronic_issue = OptionRow(
-            "Electronic issue",
-            "One PDF with bookmarks and links.",
-        )
-        pdfa = OptionRow(
-            "PDF/A-2b copy",
-            "Optional. Needs Ghostscript and an sRGB ICC profile.",
-        )
-        electronic_articles = OptionRow(
-            "Electronic article PDFs",
-            "One per article, cut from the issue so page numbers match.",
-        )
-        include_covers = OptionRow("Include covers in electronic issue")
-        keep_blanks = OptionRow("Keep blank pages in the electronic issue")
-        for row in (electronic_issue, pdfa, electronic_articles, include_covers, keep_blanks):
-            out_layout.addWidget(row)
-
-        out_layout.addWidget(QLabel("<b>Print</b>"))
-        print_interior = OptionRow("Print interior")
-        print_cover = OptionRow("Print cover")
-        for row in (print_interior, print_cover):
-            out_layout.addWidget(row)
-
-        out_layout.addWidget(QLabel("<b>Proofs</b>"))
-        proof = OptionRow("Add PROOF watermark", "For author proofs; switch off for the final export.")
-        out_layout.addWidget(proof)
-
-        self.options = {
-            "electronic_issue": electronic_issue.box,
-            "pdfa_electronic": pdfa.box,
-            "electronic_articles": electronic_articles.box,
-            "include_covers_in_electronic": include_covers.box,
-            "keep_blank_pages": keep_blanks.box,
-            "print_interior": print_interior.box,
-            "print_cover": print_cover.box,
-            "proof_watermark": proof.box,
-        }
-        self._pdfa_row = pdfa
-        for box in self.options.values():
+        outputs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        outputs.setMaximumHeight(150)
+        out_layout = QGridLayout(outputs)
+        out_layout.setContentsMargins(10, 6, 10, 6)
+        out_layout.setHorizontalSpacing(18)
+        self.options = {}
+        output_choices = [
+            ("electronic_issue", "Electronic issue", "One PDF with bookmarks and links."),
+            ("electronic_articles", "Article PDFs", "One PDF per article, with issue page numbers."),
+            ("include_covers_in_electronic", "Include covers", "Add front and back covers to the electronic issue."),
+            ("keep_blank_pages", "Keep blank pages", "Retain blank pages in the electronic issue."),
+            ("pdfa_electronic", "PDF/A-2b copy", "Optional archival copy; needs Ghostscript and an sRGB ICC profile."),
+            ("print_interior", "Print interior", "Create the print interior PDF."),
+            ("print_cover", "Print cover", "Create the print cover PDF."),
+            ("proof_watermark", "PROOF watermark", "For author proofs; switch off for final export."),
+        ]
+        for index, (key, label, tooltip) in enumerate(output_choices):
+            box = QCheckBox(label)
+            box.setToolTip(tooltip)
+            self.options[key] = box
+            out_layout.addWidget(box, index // 4, index % 4)
             box.toggled.connect(self.save_options)
+        self._pdfa_box = self.options["pdfa_electronic"]
         self.abstract_limit = int_spin(250, 1, 5000)
         self.image_dpi = int_spin(300, 72, 1200)
-        limits = QFormLayout()
-        limits.addRow("Maximum abstract length (words)", self.abstract_limit)
-        limits.addRow("Minimum print image resolution (dpi)", self.image_dpi)
-        out_layout.addLayout(limits)
+        limits = QHBoxLayout()
+        limits.addWidget(QLabel("Maximum abstract length (words)"))
+        limits.addWidget(self.abstract_limit)
+        limits.addSpacing(16)
+        limits.addWidget(QLabel("Minimum print image resolution (dpi)"))
+        limits.addWidget(self.image_dpi)
+        limits.addStretch()
+        out_layout.addLayout(limits, 2, 0, 1, 4)
         self.abstract_limit.valueChanged.connect(self.save_options)
         self.image_dpi.valueChanged.connect(self.save_options)
 
@@ -107,7 +69,7 @@ class ExportScreen(QWidget):
         self.findings.setWordWrap(True)
         self.findings.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.findings.verticalHeader().setMinimumSectionSize(28)
-        self.findings.setMinimumHeight(130)
+        self.findings.setMinimumHeight(90)
         self.findings.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.findings.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.findings.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -135,25 +97,27 @@ class ExportScreen(QWidget):
         buttons.addWidget(log_button)
         buttons.addStretch()
 
-        outputs_scroll = QScrollArea()
-        outputs_scroll.setWidgetResizable(True)
-        outputs_scroll.setWidget(outputs)
-        outputs_scroll.setMinimumHeight(130)
-        outputs_scroll.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-
         results = QGroupBox("Export results and messages")
         results_layout = QVBoxLayout(results)
         results_layout.addWidget(self.log)
 
+        lower = QSplitter(Qt.Orientation.Horizontal)
+        lower.setChildrenCollapsible(False)
+        lower.setHandleWidth(8)
+        lower.addWidget(checks)
+        lower.addWidget(results)
+        lower.setStretchFactor(0, 1)
+        lower.setStretchFactor(1, 1)
+        lower.setSizes([1, 1])
+
         self.sections = QSplitter(Qt.Orientation.Vertical)
         self.sections.setChildrenCollapsible(False)
-        self.sections.addWidget(outputs_scroll)
-        self.sections.addWidget(checks)
-        self.sections.addWidget(results)
-        self.sections.setStretchFactor(0, 1)
-        self.sections.setStretchFactor(1, 3)
-        self.sections.setStretchFactor(2, 2)
-        self.sections.setSizes([185, 310, 150])
+        self.sections.setHandleWidth(8)
+        self.sections.addWidget(outputs)
+        self.sections.addWidget(lower)
+        self.sections.setStretchFactor(0, 0)
+        self.sections.setStretchFactor(1, 1)
+        self.sections.setSizes([120, 500])
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.sections, 1)
@@ -167,10 +131,9 @@ class ExportScreen(QWidget):
         if self.state.issue is None:
             return
         available, reason = pdfa_support()
-        self._pdfa_row.box.setEnabled(available)
-        self._pdfa_row.description.setText(
-            "Optional. Needs Ghostscript and an sRGB ICC profile." if available else reason
-        )
+        self._pdfa_box.setEnabled(available)
+        self._pdfa_box.setToolTip("Optional archival copy; needs Ghostscript and an sRGB ICC profile."
+                                  if available else reason)
         settings = self.state.issue.load()
         export = settings.export
         if not available and export.pdfa_electronic:

@@ -378,15 +378,30 @@ def _cover_text(journal: JournalSettings, issue: IssueSettings, layout, side: st
             if not keys:
                 continue
             rows = []
-            if "month" in keys and "year" in keys:
-                rows.append(("month_year", f"{values['month']} {values['year']}"))
-                keys.remove("month")
-                keys.remove("year")
-            rows.extend((key, values[key]) for key in keys)
+            issue_keys = [key for key in ("volume", "issue_number", "month", "year") if key in keys]
+            if issue.cover.issue_details_one_line and issue_keys:
+                metadata = "  •  ".join(values[key] for key in issue_keys)
+                first_meta = min(keys.index(key) for key in issue_keys)
+                rows.extend((key, values[key]) for key in keys[:first_meta])
+                rows.append(("issue_metadata", metadata))
+                rows.extend((key, values[key]) for key in keys[first_meta:] if key not in issue_keys)
+            else:
+                if "month" in keys and "year" in keys:
+                    rows.append(("month_year", f"{values['month']} {values['year']}"))
+                    keys.remove("month")
+                    keys.remove("year")
+                rows.extend((key, values[key]) for key in keys)
             first = True
             for key, text in rows:
                 size = (layout.title_pt + 7 if key == "journal_name" else
                         layout.subtitle_pt + 2 if key == "issue_name" else layout.abstract_pt)
+                if ((key == "journal_name" and issue.cover.journal_name_single_line)
+                        or key == "issue_metadata"):
+                    page_width, _ = PAPER_SIZES_MM[layout.page_size]
+                    available_width = page_width - layout.margin_inside - layout.margin_outside
+                    if position == "top" and issue.cover.logo_position in ("top_left", "top_right"):
+                        available_width -= 28
+                    size = max(6, min(size, available_width * 2.83465 / max(1, len(text) * .62)))
                 paragraph = page.para(text, size=size,
                                       bold=key == "journal_name", italic=key == "issue_name",
                                       before=((height * (.06 if position == "top" else .48)) * 2.83
