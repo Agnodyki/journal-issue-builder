@@ -114,7 +114,7 @@ def run_export(journal_folder: JournalFolder, issue_folder: IssueFolder,
                                                            proof=options.proof_watermark)
 
         if options.print_interior or options.print_cover:
-            mode = issue.printing.binding_mode
+            mode = printing.binding_mode(issue)
             printed = padded_for_binding(plan, mode)
             print_dir = out / "print"
             if options.print_interior:
@@ -137,7 +137,7 @@ def run_export(journal_folder: JournalFolder, issue_folder: IssueFolder,
             say("Making calibration sheets")
             sheet = printing.SHEET_FOR_BOOKLET.get(issue.layout.page_size, "A4") if mode != GLUE \
                 else issue.layout.page_size
-            for paper in ("A5", "A4", "A3"):
+            for paper in ("A5", "A4", "A3", "A2"):
                 landscape = paper == sheet and mode != GLUE
                 target = print_dir / f"calibration_{paper}{'_landscape' if landscape else ''}.pdf"
                 profile = issue.printing.paper_profiles.get(paper, {})
@@ -185,7 +185,7 @@ def _write_log(out: Path, journal_folder: JournalFolder, issue_folder: IssueFold
         f"Date: {datetime.now():%Y-%m-%d %H:%M}",
         f"Computer: {platform.system()} {platform.release()}",
         f"Issue: {issue.label}",
-        f"Page size: {issue.layout.page_size}; binding: {issue.printing.binding_mode}",
+        f"Page size: {issue.layout.page_size}; binding: {printing.binding_mode(issue)}",
         "",
     ]
     if plan is not None:

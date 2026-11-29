@@ -4,7 +4,7 @@ Offline desktop program (Windows and Ubuntu) that assembles a journal issue from
 articles in DOC, DOCX, ODT and PDF: an electronic issue PDF, per-article PDFs, print files for
 stapled (saddle-stitch) or glued binding, covers with spine, and single-article offprints.
 
-Version: 0.3.1. Licence: AGPL-3.0. See [BLUEPRINT.md](BLUEPRINT.md) for the
+Version: 0.4.0. Licence: AGPL-3.0. See [CHANGELOG.md](CHANGELOG.md) for release notes and [BLUEPRINT.md](BLUEPRINT.md) for the
 module status, implementation choices, and outstanding sample/printer validation.
 
 ## Requirements
@@ -56,7 +56,8 @@ Page numbers, running headers and the first-page citation line are drawn with Re
 over the pages with pikepdf, so they look the same on Word-built and PDF articles. Review supports
 editing, merging and splitting Word blocks; corrections are recorded in each article's JSON file.
 Inside-front and inside-back pages can carry journal notes or advertisements.
-The layout editor prevents mouse-wheel changes to point sizes and includes a saved-defaults action;
+The layout editor prevents mouse-wheel changes to point sizes and dropdowns, includes live page previews
+and a saved-defaults action. Cover settings include logo placement, additional patterns, and a live front-cover preview;
 the main window fits the available screen, remains resizable, and has explicit minimize, maximize
 and restore controls.
 

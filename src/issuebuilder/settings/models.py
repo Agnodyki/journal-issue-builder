@@ -110,6 +110,7 @@ class LayoutSettings(Record):
     """Typography and page profile (M8, section 7). All lengths in millimetres."""
 
     page_size: str = "A5"
+    print_arrangement: str = "binding"  # binding, booklet_a4 (A5 pages), booklet_a3 (A4 pages)
     body_font: str = "Liberation Serif"      # Times-like, installed with LibreOffice
     heading_font: str = "Liberation Sans"    # Arial-like
     indic_font: str = "Manjari"
@@ -155,6 +156,11 @@ class LayoutSettings(Record):
     @classmethod
     def for_page_size(cls, size: str) -> "LayoutSettings":
         """Defaults from blueprint 7.1 (A5) and 7.2 (A4)."""
+        if size == "A3":
+            return cls(page_size="A3", body_pt=14, line_pt=18, title_pt=20, subtitle_pt=16,
+                       h1_pt=16, h2_pt=14, abstract_pt=12, ref_pt=11, footnote_pt=11,
+                       header_pt=10, number_pt=11, margin_top=30, margin_bottom=30,
+                       margin_inside=35, margin_outside=28)
         if size == "A4":
             return cls(page_size="A4", body_pt=12, line_pt=15, title_pt=16, subtitle_pt=13,
                        h1_pt=13, h2_pt=12, abstract_pt=10, ref_pt=10, footnote_pt=10,
@@ -192,6 +198,9 @@ class CoverSettings(Record):
     back_pattern: str = "solid"
     spine_text: str = ""           # empty = automatic (short title, volume, issue, year)
     offprint_line: bool = True
+    logo_image: str = ""
+    logo_position: str = "top_right"
+    details_position: str = "middle"
 
 
 @dataclass

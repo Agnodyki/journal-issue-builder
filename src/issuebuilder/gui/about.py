@@ -1,0 +1,69 @@
+"""About, release history and project credits."""
+
+from PySide6.QtWidgets import QDialog, QTabWidget, QTextBrowser, QVBoxLayout
+
+from .. import __version__
+
+
+RELEASES = [
+    ("0.4.0", "Cover design, page setup and live previews",
+     "Added reusable logos with placement options for books and journals; expanded journal cover patterns and "
+     "journal/issue detail placement; added live front-cover and inside-page previews; added A3 page setup and "
+     "A5-on-A4 / A4-on-A3 booklet choices; prevented dropdowns from changing on mouse-wheel scrolling; "
+     "and added About, version history and project credits."),
+    ("0.3.1", "Interface and workflow improvements",
+     "Refined the journal, issue, review, layout, cover and export screens; improved dialogs, "
+     "resizing, input guidance and error handling; strengthened the book publishing interface; "
+     "and improved document conversion and system checks."),
+    ("0.3.0", "Book publishing and multilingual workflow",
+     "Added book projects, chapter management, front and back matter, ISBN validation, and book PDF export. "
+     "Completed journal publishing and script-specific font mapping; improved PDF metadata and PDF/A diagnostics; "
+     "and prepared Linux and Windows packaging."),
+    ("0.1.2", "Windows conversion and diagnostics",
+     "Made LibreOffice calls more reliable on Windows, added time limits, and improved self-test progress "
+     "reporting."),
+    ("0.1.1", "Packaged application reliability",
+     "Fixed LibreOffice startup from the packaged application and added a self-test and unique output filenames."),
+    ("0.1.0", "First complete application release",
+     "Established the core journal workflow: project setup, manuscript import and analysis, page layout, "
+     "issue assembly, electronic and print PDFs, covers, offprints, checks, the desktop interface and installers."),
+]
+
+
+class AboutDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("About Journal Issue Builder")
+        self.resize(720, 520)
+        tabs = QTabWidget()
+        about = QTextBrowser()
+        about.setHtml(
+            f"<h2>Journal Issue Builder {__version__}</h2>"
+            "<p>Offline desktop software for preparing journal issues and compiling books, "
+            "including electronic PDFs, print files, covers and offprints.</p>"
+            "<p>Licence: GNU Affero General Public License, version 3 (AGPL-3.0).</p>"
+            "<p>Built with Python, Qt for Python (PySide6), LibreOffice, pikepdf, ReportLab, "
+            "pdfplumber, pypdfium2 and python-docx. See the third-party notices for component licences.</p>"
+        )
+        history = QTextBrowser()
+        history.setHtml("<h2>Version history</h2>" + "".join(
+            f"<h3>Version {version} — {title}</h3><p>{summary}</p>"
+            for version, title, summary in RELEASES
+        ))
+        credits = QTextBrowser()
+        credits.setHtml(
+            "<h2>Project credits</h2>"
+            "<p><b>Dr. Shinoj PV</b><br>Assistant Professor of English and Controller of Examination<br>"
+            "Kerala Kalamandalam</p>"
+            "<p><b>Chief designer and software conceptualiser</b><br>Dr. Shinoj PV</p>"
+            "<p><b>Conceptualisation, software vision, requirements, design, feature planning and overall "
+            "implementation direction</b><br>Dr. Shinoj PV</p>"
+            "<p><b>Coding and development tools</b><br>Codex, GitHub and Claude</p>"
+            "<p>The product concept, workflow, design decisions and implementation direction are by "
+            "Dr. Shinoj PV, who led the software from conception through implementation.</p>"
+        )
+        tabs.addTab(about, "About")
+        tabs.addTab(history, "Version history")
+        tabs.addTab(credits, "Credits")
+        layout = QVBoxLayout(self)
+        layout.addWidget(tabs)

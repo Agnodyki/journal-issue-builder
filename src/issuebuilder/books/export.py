@@ -15,6 +15,7 @@ from reportlab.platypus import (BaseDocTemplate, Frame, PageBreak, PageTemplate,
 
 from ..pdfops.merge import concatenate
 from ..pdfops.bookmarks import update_metadata_file
+from ..cover.logo import add_logo
 from ..tools import libreoffice
 from .models import Book
 from .storage import BookFolder
@@ -143,6 +144,11 @@ def export_book(folder: BookFolder, progress=None) -> Path:
         raise ValueError("Add at least one chapter and mark it for inclusion.")
     say("Creating book front matter and contents")
     matter = _matter_pdf(folder, book)
+    if book.logo_image:
+        page_size = A4 if book.trim_size.upper() == "A4" else A5
+        add_logo(matter, folder.path / "assets" / book.logo_image, folder.work / "book_title_logo.pdf",
+                 page_size[0], page_size[1], book.logo_position)
+        (folder.work / "book_title_logo.pdf").replace(matter)
     parts = [matter]
     for number, chapter in enumerate(selected, 1):
         say(f"Preparing chapter {number} of {len(selected)}: {chapter.title}")

@@ -12,10 +12,24 @@ from ..assembler.issue import Plan
 from ..pdfops import grayscale, imposition, merge
 from ..pdfops.pages import shift_pdf_for_gutter
 from ..settings.defaults import PAPER_SIZES_MM
-from ..settings.models import GLUE, IssueSettings, JournalSettings
+from ..settings.models import GLUE, STAPLE, IssueSettings, JournalSettings
 from .interior import build_interior
 
-SHEET_FOR_BOOKLET = {"A5": "A4", "A4": "A3"}
+SHEET_FOR_BOOKLET = {"A5": "A4", "A4": "A3", "A3": "A2"}
+
+
+def binding_mode(issue: IssueSettings) -> str:
+    """Resolve an explicit layout booklet choice, or use the Cover and print setting."""
+    arrangement = issue.layout.print_arrangement
+    if arrangement == "booklet_a4":
+        if issue.layout.page_size != "A5":
+            raise ValueError("A4 booklet printing requires A5 layout pages.")
+        return STAPLE
+    if arrangement == "booklet_a3":
+        if issue.layout.page_size != "A4":
+            raise ValueError("A3 booklet printing requires A4 layout pages.")
+        return STAPLE
+    return issue.printing.binding_mode
 
 
 def print_interior(plan: Plan, journal: JournalSettings, issue: IssueSettings, folder: Path,
@@ -23,7 +37,7 @@ def print_interior(plan: Plan, journal: JournalSettings, issue: IssueSettings, f
     """Make the interior print file for the issue's binding mode. Returns (files, notes)."""
     notes: list[str] = []
     printing, layout = issue.printing, issue.layout
-    mode = printing.binding_mode
+    mode = binding_mode(issue)
     interior = build_interior(plan, journal, issue, plan.pages, proof=proof)
     pdf = interior.pdf
     total = len(pdf.pages)

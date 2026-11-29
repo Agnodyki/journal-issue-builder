@@ -90,6 +90,8 @@ class Book(Record):
     bibliography: str = ""
     index_note: str = ""
     trim_size: str = "A5"
+    logo_image: str = ""
+    logo_position: str = "top_right"
     body_font: str = "Liberation Serif"
     contributors: list[Contributor] = field(default_factory=list)
     chapters: list[Chapter] = field(default_factory=list)

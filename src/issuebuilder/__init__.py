@@ -1,3 +1,3 @@
 """Journal Issue Builder: assembles journal issues from submitted articles."""
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"

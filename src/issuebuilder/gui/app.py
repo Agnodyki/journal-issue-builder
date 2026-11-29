@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout
 from .. import __version__
 from ..tools.libreoffice import LIBREOFFICE
 from .common import AppState, error, open_folder
+from .about import AboutDialog
 from .screens.books import BooksScreen
 from .screens.cover_print import CoverPrintScreen
 from .screens.export import ExportScreen
@@ -181,9 +182,7 @@ class MainWindow(QMainWindow):
         check.triggered.connect(self.system_check)
         help_menu.addAction(check)
         about = QAction("About", self)
-        about.triggered.connect(lambda: QMessageBox.about(
-            self, APP_NAME, f"<b>{APP_NAME}</b> {__version__}<br>Creates journal issues and edited books from Word, ODT and PDF submissions.<br><br>"
-                            "Licence: GNU AGPL-3.0. Uses LibreOffice, pikepdf, ReportLab, pdfplumber, pypdfium2, python-docx and Qt (PySide6)."))
+        about.triggered.connect(lambda: AboutDialog(self).exec())
         help_menu.addAction(about)
 
     def _fit_to_available_screen(self) -> None:

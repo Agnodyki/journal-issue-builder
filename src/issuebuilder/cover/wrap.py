@@ -17,6 +17,7 @@ from pathlib import Path
 from reportlab.lib.colors import Color, HexColor, black, white
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import RGBColor
 
 from ..builder import front_matter as fm
@@ -28,6 +29,7 @@ from ..settings.defaults import PAPER_SIZES_MM, PhysicalSettings
 from ..settings.load_save import IssueFolder, JournalFolder
 from ..settings.models import IssueSettings, JournalSettings
 from .spine import WrapSize, fits_on_sheet, wrap_size
+from .logo import add_logo
 
 
 def _mm(v: float) -> float:
@@ -93,6 +95,37 @@ def _design_background(target: Path, width_mm: float, height_mm: float, color: s
         while y < h:
             c.line(0, y, w, y)
             y += spacing
+    elif pattern == "striped":
+        c.setLineWidth(_mm(2))
+        y = 0
+        while y < h:
+            c.line(0, y, w, y)
+            y += _mm(8)
+    elif pattern == "squares":
+        size = _mm(12)
+        row, y = 0, 0
+        while y < h:
+            col, x = 0, 0
+            while x < w:
+                if (row + col) % 2 == 0:
+                    c.rect(x, y, size, size, stroke=0, fill=1)
+                col += 1
+                x += size
+            row += 1
+            y += size
+    elif pattern == "rugged":
+        c.setLineWidth(_mm(1.6))
+        row, y = 0, 0
+        while y < h:
+            x = -spacing
+            while x < w:
+                shift = (row % 4) * spacing / 5
+                c.line(x + shift, y, x + spacing * .55 + shift, y + spacing * .3)
+                c.line(x + spacing * .55 + shift, y + spacing * .3,
+                       x + spacing + shift, y + spacing * .12)
+                x += spacing * 1.35
+            row += 1
+            y += spacing * .65
     c.showPage()
     c.save()
     return target
@@ -114,36 +147,40 @@ def _cover_text(journal: JournalSettings, issue: IssueSettings, layout, side: st
     page = fm.Page(layout)
     _, height = PAPER_SIZES_MM[layout.page_size]
     white_text = RGBColor(255, 255, 255)
+    position = issue.cover.details_position
+    before_mm = {"top": height * .08, "top_right": height * .08,
+                 "middle": height * .28, "bottom": height * .55}.get(position, height * .28)
+    align = WD_ALIGN_PARAGRAPH.RIGHT if position == "top_right" else WD_ALIGN_PARAGRAPH.CENTER
     page.para(journal.title, size=layout.title_pt + 7, bold=True,
-              before=height * .29 * 2.83, after=9, colour=white_text)
+              before=before_mm * 2.83, after=9, colour=white_text, align=align)
     if issue.title:
-        page.para(issue.title, size=layout.subtitle_pt + 2, italic=True, after=8, colour=white_text)
+        page.para(issue.title, size=layout.subtitle_pt + 2, italic=True, after=8, colour=white_text, align=align)
     page.para(f"Volume {issue.volume}  •  Issue {issue.number}  •  {issue.month} {issue.year}",
-              size=layout.body_pt + 1, after=5, colour=white_text)
+              size=layout.body_pt + 1, after=5, colour=white_text, align=align)
     if side == "front":
         for line in (journal.publisher, journal.website, journal.email):
             if line:
-                page.para(line, size=layout.abstract_pt, after=2, colour=white_text)
+                page.para(line, size=layout.abstract_pt, after=2, colour=white_text, align=align)
         issn = "   ".join(x for x in (f"Print ISSN {journal.print_issn}" if journal.print_issn else "",
                                        f"Online ISSN {journal.e_issn}" if journal.e_issn else "") if x)
         if issn:
-            page.para(issn, size=layout.abstract_pt, before=6, colour=white_text)
+            page.para(issn, size=layout.abstract_pt, before=6, colour=white_text, align=align)
     else:
         if journal.aims_scope:
             page.para("Aims and Scope", size=layout.abstract_pt, bold=True,
-                      before=5, after=2, colour=white_text)
-            page.para(journal.aims_scope, size=layout.abstract_pt - 1, after=5, colour=white_text)
+                      before=5, after=2, colour=white_text, align=align)
+            page.para(journal.aims_scope, size=layout.abstract_pt - 1, after=5, colour=white_text, align=align)
         issn = "   ".join(x for x in (f"Print ISSN {journal.print_issn}" if journal.print_issn else "",
                                        f"Online ISSN {journal.e_issn}" if journal.e_issn else "") if x)
         if issn:
-            page.para(issn, size=layout.abstract_pt, before=4, colour=white_text)
-        page.para(journal.publisher, size=layout.abstract_pt, before=8, colour=white_text)
+            page.para(issn, size=layout.abstract_pt, before=4, colour=white_text, align=align)
+        page.para(journal.publisher, size=layout.abstract_pt, before=8, colour=white_text, align=align)
         if journal.website:
-            page.para(journal.website, size=layout.abstract_pt, colour=white_text)
+            page.para(journal.website, size=layout.abstract_pt, colour=white_text, align=align)
         if journal.address:
-            page.para(journal.address, size=layout.abstract_pt, colour=white_text)
+            page.para(journal.address, size=layout.abstract_pt, colour=white_text, align=align)
         if journal.email:
-            page.para(journal.email, size=layout.abstract_pt, colour=white_text)
+            page.para(journal.email, size=layout.abstract_pt, colour=white_text, align=align)
     return page
 
 
@@ -169,6 +206,10 @@ def cover_pages(journal_folder: JournalFolder, issue_folder: IssueFolder, journa
         target = folder / f"{side}.pdf"
         compose.overlay_page(background, [Layer(_cover_band(width, height)),
                                            Layer(text_pages[f"{side}_text"])], target)
+        if side == "front" and issue.cover.logo_image:
+            add_logo(target, issue_folder.assets / issue.cover.logo_image, folder / ".front_logo.pdf",
+                     _mm(width), _mm(height), issue.cover.logo_position)
+            (folder / ".front_logo.pdf").replace(target)
         return target
 
     return CoverPages(build("front"), build("back"))

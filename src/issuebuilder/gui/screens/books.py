@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 from ...books.export import export_book
 from ...books.models import Book, Contributor, isbn13_valid
 from ...books.storage import BookFolder, BookLibrary
-from ..common import Worker, error, info, note, open_folder
+from ..common import Worker, combo, error, info, note, open_folder, set_combo
 
 
 class NewBookDialog(QDialog):
@@ -96,6 +96,15 @@ class BooksScreen(QWidget):
         self.year = QSpinBox(); self.year.setRange(1450, 2200); form.addRow("Publication year", self.year)
         self.copyright_year = QSpinBox(); self.copyright_year.setRange(1450, 2200); form.addRow("Copyright year", self.copyright_year)
         self.trim = QComboBox(); self.trim.addItems(["A5", "A4"]); form.addRow("Trim size", self.trim)
+        self.logo_position = combo([("top_left", "Top left"), ("top_right", "Top right"),
+                                    ("middle", "Middle"), ("watermark", "Watermark")])
+        self.logo_label = QLabel("No logo selected")
+        logo_row = QHBoxLayout()
+        logo_button = QPushButton("Choose logo…"); logo_button.clicked.connect(self.choose_logo)
+        remove_logo = QPushButton("Remove"); remove_logo.clicked.connect(self.remove_logo)
+        logo_row.addWidget(logo_button); logo_row.addWidget(remove_logo); logo_row.addWidget(self.logo_label, 1)
+        form.addRow("Book cover logo", logo_row)
+        form.addRow("Logo placement", self.logo_position)
         self.contributors = QTableWidget(0, 5); self.contributors.setHorizontalHeaderLabels(["Name", "Role", "Affiliation", "Email", "ORCID"])
         self.contributors.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         add = QPushButton("Add contributor"); add.clicked.connect(lambda: self.contributors.insertRow(self.contributors.rowCount()))
@@ -178,6 +187,8 @@ class BooksScreen(QWidget):
         book=self.folder.load()
         for key,field in self.fields.items(): field.setText(str(getattr(book,key)))
         self.year.setValue(book.publication_year); self.copyright_year.setValue(book.copyright_year); self.trim.setCurrentText(book.trim_size)
+        self.logo_label.setText(book.logo_image or "No logo selected")
+        set_combo(self.logo_position, book.logo_position)
         for key, editor in self.matter_fields.items(): editor.setPlainText(getattr(book, key))
         self.contributors.setRowCount(0)
         for c in book.contributors:
@@ -208,11 +219,28 @@ class BooksScreen(QWidget):
                 QMessageBox.warning(self, "Invalid ISBN", f"The {key.replace('_', ' ')} must be a valid 13-digit ISBN (check digit included).")
                 return
         book.publication_year=self.year.value(); book.copyright_year=self.copyright_year.value(); book.trim_size=self.trim.currentText()
+        book.logo_position=self.logo_position.currentData()
         book.contributors=[]
         for row in range(self.contributors.rowCount()):
             vals=[self.contributors.item(row,col).text() if self.contributors.item(row,col) else "" for col in range(5)]
             if vals[0].strip(): book.contributors.append(Contributor(name=vals[0],role=vals[1] or "Author",affiliation=vals[2],email=vals[3],orcid=vals[4]))
         self.folder.save(book); self.books.setItemText(self.books.currentIndex(),book.title); info(self,"Book details","Book details saved.")
+
+    def choose_logo(self):
+        if not self.folder:return
+        file,_=QFileDialog.getOpenFileName(self,"Choose book logo","","Images (*.png *.jpg *.jpeg)")
+        if not file:return
+        source=Path(file); name="cover_logo"+source.suffix.lower()
+        (self.folder.path/"assets").mkdir(parents=True,exist_ok=True)
+        import shutil
+        shutil.copyfile(source,self.folder.path/"assets"/name)
+        book=self.folder.load(); book.logo_image=name; self.folder.save(book)
+        self.logo_label.setText(name)
+
+    def remove_logo(self):
+        if not self.folder:return
+        book=self.folder.load(); book.logo_image=""; self.folder.save(book)
+        self.logo_label.setText("No logo selected")
 
     def save_matter(self):
         if not self.folder: return

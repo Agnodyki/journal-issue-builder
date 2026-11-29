@@ -26,6 +26,7 @@ class PhysicalSettings:
 
 # Page and sheet sizes as (width, height) in portrait orientation.
 PAPER_SIZES_MM = {
+    "A2": (420.0, 594.0),
     "A5": (148.0, 210.0),
     "A4": (210.0, 297.0),
     "A3": (297.0, 420.0),

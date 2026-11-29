@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFontComboBox, QFormLayout, QGridLayout, QGroupBox,
-                               QHBoxLayout, QLabel, QPushButton, QScrollArea, QTabWidget, QTextEdit,
+from html import escape
+from pathlib import Path
+
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFontComboBox, QFormLayout, QGridLayout, QGroupBox,
+                               QHBoxLayout, QLabel, QPushButton, QScrollArea, QTabWidget, QTextBrowser, QTextEdit,
                                QVBoxLayout, QWidget)
 
 from ...settings.models import ANY, LEFT, RIGHT, LayoutSettings
 from ...settings.script_fonts import SUPPORTED_SCRIPTS, import_user_font
-from ..common import AppState, combo, info, int_spin, note, set_combo, spin
+from ..common import AppState, info, int_spin, note, set_combo, spin
 
 SIZES = [("body_pt", "Body text"), ("line_pt", "Body line spacing"), ("title_pt", "Article title"),
          ("subtitle_pt", "Subtitle"), ("h1_pt", "Heading 1"), ("h2_pt", "Heading 2"),
@@ -39,8 +42,30 @@ FONT_PROFILE_LABELS = {
 }
 
 
+class ClickOnlyComboBox(QComboBox):
+    """Do not let a mouse wheel over a closed dropdown silently change its value."""
+
+    def wheelEvent(self, event) -> None:
+        event.ignore()
+
+
+class ClickOnlyFontComboBox(QFontComboBox):
+    """Font dropdown with explicit selection only."""
+
+    def wheelEvent(self, event) -> None:
+        event.ignore()
+
+
+def combo(items, current=""):
+    box = ClickOnlyComboBox()
+    for value, label in items:
+        box.addItem(label, value)
+    set_combo(box, current)
+    return box
+
+
 def font_box(name: str) -> QFontComboBox:
-    box = QFontComboBox()
+    box = ClickOnlyFontComboBox()
     box.setEditable(True)
     box.setCurrentText(name)
     return box
@@ -51,7 +76,13 @@ class LayoutScreen(QWidget):
         super().__init__()
         self.state = state
         self._dirty = False
-        self.page_size = combo([("A5", "A5 (148 × 210 mm)"), ("A4", "A4 (210 × 297 mm)")])
+        self.page_size = combo([("A3", "A3 (297 × 420 mm)"), ("A4", "A4 (210 × 297 mm)"),
+                                ("A5", "A5 (148 × 210 mm)")])
+        self.print_arrangement = combo([
+            ("binding", "Use binding choice from Cover and print"),
+            ("booklet_a4", "A5 booklet: two pages per A4 sheet"),
+            ("booklet_a3", "A4 booklet: two pages per A3 sheet"),
+        ])
         self.body_font = font_box("Liberation Serif")
         self.heading_font = font_box("Liberation Sans")
         self.indic_font = font_box("Noto Serif Malayalam")
@@ -79,6 +110,10 @@ class LayoutScreen(QWidget):
         size_row.addWidget(self.page_size)
         size_row.addStretch()
         page_form.addRow("Page size", size_row)
+        page_form.addRow("Print arrangement", self.print_arrangement)
+        page_form.addRow(note("Booklet choices place two pages side by side and use staple binding for print exports. "
+                              "Choose A5 pages for an A4 sheet, or A4 pages for an A3 sheet. "
+                              "‘Use binding choice’ follows the setting in Cover and print."))
         page_form.addRow("Font profile", self.font_profile)
         page_form.addRow("Body font", self.body_font)
         page_form.addRow("Headings font", self.heading_font)
@@ -151,6 +186,24 @@ class LayoutScreen(QWidget):
                                   "Each article's own setting (Edit details) can override 'Each article'."),
                              len(PARTS), 0, 1, 2)
 
+        page_preview_group = QGroupBox("Live page preview")
+        preview_layout = QVBoxLayout(page_preview_group)
+        self.preview_element = combo([
+            ("title_page", "Title page"), ("imprint", "Copyright and imprint"),
+            ("masthead", "Editorial board"), ("contents", "Contents"), ("article", "Article page"),
+            ("aims_scope", "Aims and scope"), ("notes_for_authors", "Notes for authors"),
+            ("inside_front_cover", "Inside front cover"), ("inside_back_cover", "Inside back cover"),
+        ])
+        self.page_preview = QTextBrowser()
+        self.page_preview.setMinimumHeight(430)
+        self.page_preview.setMaximumWidth(520)
+        self.page_preview.setStyleSheet("background: #e7edf4; border: 0;")
+        preview_layout.addWidget(self.preview_element)
+        preview_layout.addWidget(self.page_preview)
+        self.preview_element.currentIndexChanged.connect(self.update_page_preview)
+        for check in self.part_on.values():
+            check.toggled.connect(self.update_page_preview)
+
         save = QPushButton("Save layout")
         save.setDefault(True)
         save.clicked.connect(self.save)
@@ -174,7 +227,7 @@ class LayoutScreen(QWidget):
         tabs.addTab(scroll_tab(sizes), "Type sizes")
         tabs.addTab(scroll_tab(margins), "Margins")
         tabs.addTab(scroll_tab(headers), "Headers")
-        tabs.addTab(scroll_tab(parts), "Page parts")
+        tabs.addTab(scroll_tab(parts, page_preview_group), "Page parts")
         bottom = QHBoxLayout()
         bottom.addWidget(self.dirty)
         bottom.addWidget(note("Layout settings belong to the open issue. Articles are laid out again on the next "
@@ -185,21 +238,26 @@ class LayoutScreen(QWidget):
         layout.addLayout(bottom)
 
         for widget in (
-            self.page_size, self.font_profile, self.body_font, self.heading_font, self.indic_font,
+            self.page_size, self.print_arrangement, self.font_profile, self.body_font, self.heading_font, self.indic_font,
             self.header_on, self.header_first, self.citation, self.roman, self.blank_text,
         ):
             try:
                 widget.currentIndexChanged.connect(self._mark_dirty)
+                widget.currentIndexChanged.connect(self.update_page_preview)
             except AttributeError:
                 widget.toggled.connect(self._mark_dirty)
+                widget.toggled.connect(self.update_page_preview)
         for widget in list(self.sizes.values()) + list(self.margins.values()):
             widget.valueChanged.connect(self._mark_dirty)
+            widget.valueChanged.connect(self.update_page_preview)
         self.first_arabic.valueChanged.connect(self._mark_dirty)
         self.number_position.currentIndexChanged.connect(self._mark_dirty)
+        self.number_position.currentIndexChanged.connect(self.update_page_preview)
         self.header_left.currentIndexChanged.connect(self._mark_dirty)
         self.header_right.currentIndexChanged.connect(self._mark_dirty)
         for box in self.part_on.values():
             box.toggled.connect(self._mark_dirty)
+            box.toggled.connect(self.update_page_preview)
         for box in self.part_side.values():
             box.currentIndexChanged.connect(self._mark_dirty)
 
@@ -209,6 +267,8 @@ class LayoutScreen(QWidget):
             widget.valueChanged.connect(self.update_preview)
 
         state.issue_changed.connect(self.load)
+        state.journal_changed.connect(self.update_page_preview)
+        state.data_changed.connect(self.update_page_preview)
 
     def _mark_dirty(self, *_args) -> None:
         self._dirty = True
@@ -230,8 +290,91 @@ class LayoutScreen(QWidget):
         )
         self.preview.setHtml(html)
 
+    def update_page_preview(self, *_args) -> None:
+        issue_folder = self.state.issue
+        journal_folder = self.state.journal
+        if issue_folder is None or journal_folder is None:
+            self.page_preview.setHtml("<p>Open a journal issue to preview its pages.</p>")
+            return
+        settings = issue_folder.load()
+        journal = journal_folder.load_journal()
+        selected = self.preview_element.currentData()
+        enabled = settings.layout.parts_on.get(selected, True)
+        if selected in self.part_on:
+            enabled = self.part_on[selected].isChecked()
+        esc = lambda value: escape(str(value or ""))
+        body_font = esc(self.body_font.currentText() or settings.layout.body_font)
+        heading_font = esc(self.heading_font.currentText() or settings.layout.heading_font)
+        size = self.sizes["body_pt"].value()
+        logo = journal_folder.logo_path(journal)
+        logo_html = (f"<img src='{logo.resolve().as_uri()}' style='max-width:110px; max-height:70px; margin:8px 0 18px'>"
+                     if logo and logo.is_file() and selected == "title_page" else "")
+        articles = issue_folder.load_articles(settings)
+        if selected == "title_page":
+            issn = " · ".join(value for value in (
+                f"Print ISSN {journal.print_issn}" if journal.print_issn else "",
+                f"Online ISSN {journal.e_issn}" if journal.e_issn else "") if value)
+            contents = (f"{logo_html}<h1>{esc(journal.title)}</h1>"
+                        f"<h2>{esc(settings.title)}</h2>"
+                        f"<p>Volume {settings.volume} · Issue {settings.number} · {esc(settings.month)} {settings.year}</p>"
+                        f"<p>{esc(issn)}</p><div class='publisher'>{esc(journal.publisher)}</div>")
+        elif selected == "imprint":
+            contents = (f"<h2>{esc(journal.title)}</h2><p>{esc(journal.frequency)} journal · "
+                        f"Volume {settings.volume} · Issue {settings.number} · {settings.year}</p>"
+                        f"<p>{esc(journal.publisher)}<br>{esc(journal.address)}</p>"
+                        f"<p><b>Contact</b><br>{esc(journal.website)}<br>{esc(journal.email)}</p>"
+                        f"<p>{esc(journal.copyright_text)}</p><p>{esc(journal.licence)}</p>")
+        elif selected == "masthead":
+            people = ([f"<li><b>{esc(journal.editor_in_chief)}</b> — Editor-in-Chief</li>"
+                       if journal.editor_in_chief else ""] +
+                      [f"<li>{esc(name)} — Editor</li>" for name in journal.editors] +
+                      [f"<li>{esc(person.name)} — {esc(person.role)} · {esc(person.institution)}</li>"
+                       for person in journal.board])
+            contents = f"<h2>{esc(journal.title)}</h2><h3>Editorial Board</h3><ul>{''.join(people)}</ul>"
+        elif selected == "contents":
+            rows = "".join(f"<li>{esc(article.title or article.source_name)}"
+                           f"<br><small>{esc(', '.join(article.authors))}</small></li>" for article in articles)
+            contents = f"<h2>Contents</h2><p>Volume {settings.volume} · Issue {settings.number}</p><ol>{rows}</ol>"
+        elif selected == "article":
+            article = next((a for a in articles if a.include), None)
+            title = article.title if article else "Sample article title"
+            authors = ", ".join(article.authors) if article else "Author Name"
+            contents = (f"<h2>{esc(title)}</h2><p class='byline'>{esc(authors)}</p>"
+                        "<h3>Abstract</h3><p>Abstract text appears here in the selected body font and size.</p>"
+                        "<h3>Introduction</h3><p>Article text begins here. This preview shows the page structure "
+                        "and typography; the final article is laid out from the submitted manuscript.</p>")
+        elif selected == "aims_scope":
+            contents = f"<h2>Aims and Scope</h2><p>{esc(journal.aims_scope)}</p>"
+        elif selected == "notes_for_authors":
+            contents = f"<h2>Notes for Authors</h2><p>{esc(journal.notes_for_authors)}</p>"
+        else:
+            text = settings.inside_front_cover if selected == "inside_front_cover" else settings.inside_back_cover
+            contents = f"<p>{esc(text) if text else 'Inside-cover notes or advertising appear here.'}</p>"
+        status = "" if enabled else "<p class='status'>This page is currently turned off in Page parts.</p>"
+        margin_top = max(10, min(50, int(self.margins["margin_top"].value() * 1.1)))
+        margin_bottom = max(10, min(50, int(self.margins["margin_bottom"].value() * 1.1)))
+        margin_inside = max(10, min(50, int(self.margins["margin_inside"].value() * 1.1)))
+        margin_outside = max(10, min(50, int(self.margins["margin_outside"].value() * 1.1)))
+        page_header = (f"<div class='page-header'>{esc(journal.short_title)}"
+                       f"<span>{esc(settings.title or 'Current issue')}</span></div>"
+                       if self.header_on.isChecked() and selected not in ("title_page", "inside_front_cover") else "")
+        page_number = ("<div class='page-number'>1</div>"
+                       if selected not in ("title_page", "inside_front_cover") else "")
+        html = ("<html><body style='background:#e7edf4; margin:12px;'>"
+                f"<article style='box-sizing:border-box; width:300px; min-height:390px; margin:auto; "
+                f"padding:{margin_top}px {margin_outside}px {margin_bottom}px {margin_inside}px; "
+                f"background:white; color:#1f2937; box-shadow:0 2px 8px #94a3b8; font-family:{body_font}; font-size:{size}pt; line-height:1.4;'>"
+                f"<style>h1,h2,h3{{font-family:{heading_font};text-align:center}} h1{{font-size:1.45em}} "
+                "h2{font-size:1.2em} h3{font-size:1em} .publisher{text-align:center;margin-top:55px} "
+                ".byline{text-align:center;font-style:italic} .status{color:#b45309;font-size:9pt} "
+                ".page-header{font-size:8pt;border-bottom:1px solid #94a3b8;padding-bottom:8px;margin-bottom:18px} "
+                ".page-header span{float:right} .page-number{position:absolute;bottom:20px;right:24px;font-size:9pt}"
+                f"</style>{status}{page_header}{contents}{page_number}</article></body></html>")
+        self.page_preview.setHtml(html)
+
     def show_settings(self, l: LayoutSettings) -> None:
         set_combo(self.page_size, l.page_size)
+        set_combo(self.print_arrangement, l.print_arrangement)
         self.body_font.setCurrentText(l.body_font)
         self.heading_font.setCurrentText(l.heading_font)
         self.indic_font.setCurrentText(l.indic_font)
@@ -252,6 +395,7 @@ class LayoutScreen(QWidget):
         self.roman.setChecked(l.roman_front_matter)
         self.first_arabic.setValue(l.first_arabic_page)
         self.blank_text.setChecked(l.blank_page_text)
+        self.update_page_preview()
         for key, box in self.part_on.items():
             box.setChecked(bool(l.parts_on.get(key, False)))
         for key, box in self.part_side.items():
@@ -313,6 +457,7 @@ class LayoutScreen(QWidget):
     def collect(self) -> LayoutSettings:
         l = self.state.issue.load().layout
         l.page_size = self.page_size.currentData()
+        l.print_arrangement = self.print_arrangement.currentData()
         l.body_font = self.body_font.currentText().strip() or l.body_font
         l.heading_font = self.heading_font.currentText().strip() or l.heading_font
         l.indic_font = self.indic_font.currentText().strip() or l.indic_font
@@ -335,6 +480,14 @@ class LayoutScreen(QWidget):
 
     def save(self) -> None:
         if self.state.issue is None:
+            return
+        arrangement = self.print_arrangement.currentData()
+        page_size = self.page_size.currentData()
+        if arrangement == "booklet_a4" and page_size != "A5":
+            info(self, "Booklet page size", "Choose A5 page size for a booklet printed two-up on A4 sheets.")
+            return
+        if arrangement == "booklet_a3" and page_size != "A4":
+            info(self, "Booklet page size", "Choose A4 page size for a booklet printed two-up on A3 sheets.")
             return
         s = self.state.issue.load()
         new = self.collect()

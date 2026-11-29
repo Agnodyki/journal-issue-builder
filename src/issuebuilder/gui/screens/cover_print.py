@@ -5,7 +5,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
@@ -37,7 +37,9 @@ class ImagePicker(QWidget):
         clear = QPushButton("Remove image")
         clear.clicked.connect(lambda: self.on_change(False))
         self.pattern = combo([("solid", "Solid color"), ("diagonal", "Diagonal stripes"),
-                              ("dots", "Dots"), ("grid", "Grid")])
+                              ("striped", "Horizontal stripes"), ("dots", "Dots"),
+                              ("grid", "Grid"), ("squares", "Squares"),
+                              ("rugged", "Rugged texture")])
         self.pattern.currentIndexChanged.connect(lambda _: self.show_image(self.image_path))
         self.color_button = QPushButton("Choose…")
         self.color_button.clicked.connect(self.choose_color)
@@ -107,8 +109,9 @@ class ImagePicker(QWidget):
                                                              Qt.TransformationMode.SmoothTransformation))
             self.caption.setText("Image")
         else:
-            label = {"solid": "Solid color", "diagonal": "Diagonal stripes", "dots": "Dot pattern",
-                     "grid": "Grid pattern"}.get(self.pattern.currentData(), "Solid color")
+            label = {"solid": "Solid color", "diagonal": "Diagonal stripes", "striped": "Horizontal stripes",
+                     "dots": "Dot pattern", "grid": "Grid pattern", "squares": "Squares",
+                     "rugged": "Rugged texture"}.get(self.pattern.currentData(), "Solid color")
             art = QPixmap(self.preview.width(), self.preview.height())
             art.fill(QColor(self.background))
             painter = QPainter(art)
@@ -127,6 +130,19 @@ class ImagePicker(QWidget):
                     painter.drawLine(x, 0, x, self.preview.height())
                 for y in range(0, self.preview.height(), 16):
                     painter.drawLine(0, y, self.preview.width(), y)
+            elif pattern == "striped":
+                for y in range(0, self.preview.height(), 18):
+                    painter.drawLine(0, y, self.preview.width(), y)
+            elif pattern == "squares":
+                for x in range(0, self.preview.width(), 24):
+                    for y in range(0, self.preview.height(), 24):
+                        if (x // 24 + y // 24) % 2 == 0:
+                            painter.fillRect(x, y, 12, 12, QColor(255, 255, 255, 55))
+            elif pattern == "rugged":
+                for y in range(0, self.preview.height(), 12):
+                    for x in range(-8, self.preview.width(), 24):
+                        shift = (x // 24 + y // 12) % 5
+                        painter.drawLine(x + shift, y, x + 18 + shift, y + 8)
             painter.end()
             self.preview.setPixmap(art)
             self.caption.setText(label)
@@ -145,9 +161,26 @@ class CoverPrintScreen(QWidget):
         self.wrap_preview.setMinimumHeight(150)
         self.wrap_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.wrap_preview.setStyleSheet("border: 1px solid #dce4ef; background: #ffffff;")
+        self.live_cover_preview = QLabel()
+        self.live_cover_preview.setFixedSize(260, 360)
+        self.live_cover_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.live_cover_preview.setStyleSheet("border: 1px solid #94a3b8; background: #ffffff;")
         self.spine_text = QLineEdit()
         self.spine_text.setPlaceholderText("Automatic: short title • volume, issue • year")
         self.offprint_line = QCheckBox("Offprints: add an 'OFFPRINT' band with the author names on the cover")
+        self.logo_position = combo([("top_left", "Top left"), ("top_right", "Top right"),
+                                    ("middle", "Middle"), ("watermark", "Watermark")])
+        self.details_position = combo([("top", "Top"), ("top_right", "Top right"),
+                                       ("middle", "Middle"), ("bottom", "Bottom")])
+        self.logo_label = QLabel("No logo selected")
+        self.logo_button = QPushButton("Choose logo…")
+        self.logo_button.clicked.connect(self.pick_logo)
+        self.remove_logo_button = QPushButton("Remove")
+        self.remove_logo_button.clicked.connect(self.remove_logo)
+        logo_row = QHBoxLayout()
+        logo_row.addWidget(self.logo_button)
+        logo_row.addWidget(self.remove_logo_button)
+        logo_row.addWidget(self.logo_label, 1)
         cover_layout.addWidget(note(
             "Choose an image or create each cover in software with a solid colour or pattern. "
             "Journal and issue details are printed over both generated and image covers."
@@ -156,9 +189,17 @@ class CoverPrintScreen(QWidget):
         pickers.addWidget(self.front)
         pickers.addWidget(self.back)
         cover_layout.addLayout(pickers)
+        preview_row = QHBoxLayout()
+        preview_row.addWidget(QLabel("Live front cover preview (approximate)"), 0, Qt.AlignmentFlag.AlignTop)
+        preview_row.addWidget(self.live_cover_preview, 0, Qt.AlignmentFlag.AlignTop)
+        preview_row.addStretch()
+        cover_layout.addLayout(preview_row)
         cover_layout.addWidget(self.wrap_preview)
         cover_form = QFormLayout()
         cover_form.addRow("Spine text", self.spine_text)
+        cover_form.addRow("Cover logo", logo_row)
+        cover_form.addRow("Logo placement", self.logo_position)
+        cover_form.addRow("Journal and issue details placement", self.details_position)
         cover_form.addRow(self.offprint_line)
         cover_layout.addLayout(cover_form)
 
@@ -182,7 +223,7 @@ class CoverPrintScreen(QWidget):
         form.addRow("Extra inner margin (gutter), glue", self.gutter_glue)
         form.addRow(self.crop_marks)
         form.addRow(note("Paper profiles control the printer instructions and whether to convert interiors to grayscale."))
-        for paper in ("A5", "A4", "A3"):
+        for paper in ("A5", "A4", "A3", "A2"):
             duplex = QCheckBox("Duplex")
             flip = combo([("short", "Flip short edge"), ("long", "Flip long edge")])
             colour = combo([("grayscale", "Black and white"), ("color", "Colour")])
@@ -229,6 +270,13 @@ class CoverPrintScreen(QWidget):
         layout.addWidget(scroll)
         layout.addLayout(bottom)
         state.issue_changed.connect(self.load)
+        state.journal_changed.connect(self.load)
+        state.data_changed.connect(self.update_live_preview)
+        self.front.pattern.currentIndexChanged.connect(self.update_live_preview)
+        self.back.pattern.currentIndexChanged.connect(self.update_live_preview)
+        self.front.color_button.clicked.connect(self.update_live_preview)
+        self.logo_position.currentIndexChanged.connect(self.update_live_preview)
+        self.details_position.currentIndexChanged.connect(self.update_live_preview)
 
     def load(self) -> None:
         issue = self.state.issue
@@ -242,6 +290,10 @@ class CoverPrintScreen(QWidget):
                              s.cover.back_background, s.cover.back_pattern)
         self.spine_text.setText(s.cover.spine_text)
         self.offprint_line.setChecked(s.cover.offprint_line)
+        self.logo_label.setText(s.cover.logo_image or "No logo selected")
+        set_combo(self.logo_position, s.cover.logo_position)
+        set_combo(self.details_position, s.cover.details_position)
+        self.update_live_preview()
         p = s.printing
         set_combo(self.binding, p.binding_mode)
         self.gutter_staple.setValue(p.gutter_staple_mm)
@@ -268,6 +320,8 @@ class CoverPrintScreen(QWidget):
         s = self.state.issue.load()
         s.cover.spine_text = self.spine_text.text().strip()
         s.cover.offprint_line = self.offprint_line.isChecked()
+        s.cover.logo_position = self.logo_position.currentData()
+        s.cover.details_position = self.details_position.currentData()
         s.cover.front_background = self.front.background
         s.cover.back_background = self.back.background
         s.cover.front_pattern = self.front.pattern.currentData()
@@ -362,5 +416,127 @@ class CoverPrintScreen(QWidget):
             setattr(s.cover, field, name)
         else:
             setattr(s.cover, field, "")
+        issue.save(s)
+        self.load()
+
+    def pick_logo(self) -> None:
+        issue = self.state.issue
+        if issue is None:
+            return
+        file, _ = QFileDialog.getOpenFileName(self, "Choose cover logo", "", "Images (*.png *.jpg *.jpeg)")
+        if not file:
+            return
+        s = self.collect()
+        issue.assets.mkdir(parents=True, exist_ok=True)
+        name = "cover_logo" + Path(file).suffix.lower()
+        shutil.copyfile(file, issue.assets / name)
+        s.cover.logo_image = name
+        issue.save(s)
+        self.load()
+
+    def update_live_preview(self, *_args) -> None:
+        issue_folder = self.state.issue
+        journal_folder = self.state.journal
+        if issue_folder is None or journal_folder is None:
+            self.live_cover_preview.clear()
+            return
+        settings = issue_folder.load()
+        journal = journal_folder.load_journal()
+        width, height = self.live_cover_preview.width(), self.live_cover_preview.height()
+        page = QPixmap(width, height)
+        page.fill(QColor(self.front.background))
+        painter = QPainter(page)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        cover_image = issue_folder.assets / settings.cover.front_image if settings.cover.front_image else None
+        if cover_image is not None and cover_image.is_file():
+            image = QPixmap(str(cover_image)).scaled(width, height, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                                                      Qt.TransformationMode.SmoothTransformation)
+            painter.drawPixmap((width - image.width()) // 2, (height - image.height()) // 2, image)
+        else:
+            self._paint_preview_pattern(painter, width, height, self.front.pattern.currentData())
+        painter.fillRect(0, int(height * .14), width, int(height * .76), QColor(0, 0, 0, 135))
+
+        logo_path = issue_folder.assets / settings.cover.logo_image if settings.cover.logo_image else None
+        if logo_path is not None and logo_path.is_file():
+            logo = QPixmap(str(logo_path))
+            fraction = .42 if self.logo_position.currentData() == "watermark" else .24
+            max_size = int(width * fraction)
+            scaled = logo.scaled(max_size, max_size, Qt.AspectRatioMode.KeepAspectRatio,
+                                 Qt.TransformationMode.SmoothTransformation)
+            position = self.logo_position.currentData()
+            if position in ("middle", "watermark"):
+                x, y = (width - scaled.width()) // 2, (height - scaled.height()) // 2
+            elif position == "top_left":
+                x, y = int(width * .06), int(height * .045)
+            else:
+                x, y = width - scaled.width() - int(width * .06), int(height * .045)
+            painter.save()
+            if position == "watermark":
+                painter.setOpacity(.2)
+            painter.drawPixmap(x, y, scaled)
+            painter.restore()
+
+        align = Qt.AlignmentFlag.AlignRight if self.details_position.currentData() == "top_right" \
+            else Qt.AlignmentFlag.AlignHCenter
+        position = self.details_position.currentData()
+        y = {"top": .19, "top_right": .08, "middle": .34, "bottom": .60}.get(position, .34)
+        x_margin = int(width * .08)
+        rect = QRect(x_margin, int(height * y), width - x_margin * 2, int(height * .68))
+        painter.setPen(QColor("white"))
+        title_font = painter.font()
+        title_font.setBold(True)
+        title_font.setPointSize(13)
+        painter.setFont(title_font)
+        painter.drawText(rect, int(align), journal.title)
+        text_font = painter.font()
+        text_font.setBold(False)
+        text_font.setPointSize(8)
+        painter.setFont(text_font)
+        issue_title = settings.title.strip()
+        issue_line = f"Volume {settings.volume}  •  Issue {settings.number}  •  {settings.month} {settings.year}"
+        issn = "   ".join(value for value in (
+            f"Print ISSN {journal.print_issn}" if journal.print_issn else "",
+            f"Online ISSN {journal.e_issn}" if journal.e_issn else "") if value)
+        details = "\n".join(value for value in (issue_title, issue_line, journal.publisher,
+                                                     journal.website, journal.email, issn) if value)
+        painter.drawText(rect.adjusted(0, 36, 0, 0), int(align), details)
+        painter.end()
+        self.live_cover_preview.setPixmap(page)
+
+    def _paint_preview_pattern(self, painter: QPainter, width: int, height: int, pattern: str) -> None:
+        painter.setPen(QPen(QColor(255, 255, 255, 95), 2))
+        if pattern == "diagonal":
+            for x in range(-height, width, 18):
+                painter.drawLine(x, height, x + height, 0)
+        elif pattern == "dots":
+            painter.setBrush(QColor(255, 255, 255, 100))
+            for x in range(10, width, 16):
+                for y in range(10, height, 16):
+                    painter.drawEllipse(x, y, 3, 3)
+        elif pattern == "grid":
+            for x in range(0, width, 16):
+                painter.drawLine(x, 0, x, height)
+            for y in range(0, height, 16):
+                painter.drawLine(0, y, width, y)
+        elif pattern == "striped":
+            for y in range(0, height, 18):
+                painter.drawLine(0, y, width, y)
+        elif pattern == "squares":
+            for x in range(0, width, 24):
+                for y in range(0, height, 24):
+                    if (x // 24 + y // 24) % 2 == 0:
+                        painter.fillRect(x, y, 12, 12, QColor(255, 255, 255, 55))
+        elif pattern == "rugged":
+            for y in range(0, height, 12):
+                for x in range(-8, width, 24):
+                    shift = (x // 24 + y // 12) % 5
+                    painter.drawLine(x + shift, y, x + 18 + shift, y + 8)
+
+    def remove_logo(self) -> None:
+        issue = self.state.issue
+        if issue is None:
+            return
+        s = self.collect()
+        s.cover.logo_image = ""
         issue.save(s)
         self.load()
