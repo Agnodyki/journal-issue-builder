@@ -178,17 +178,46 @@ def _style_word_chapter(source: Path, output: Path, book: Book) -> Path:
     from docx.oxml.ns import qn
     from docx.shared import Mm, Pt
     from docx.text.paragraph import Paragraph
-    from ..builder.word_layout import fit_content_to_page, preserve_structured_alignment
+    from ..builder.word_layout import (
+        _framed_text_paragraphs, _scale_framed_paragraph,
+        fit_content_to_page, preserve_structured_alignment,
+    )
 
     doc = Document(source)
     width, height = trim_size_mm(book.trim_size)
     first_section = doc.sections[0] if doc.sections else None
     source_scale = 1.0
+    source_width_scale = source_height_scale = 1.0
     if first_section and first_section.page_width and first_section.page_height:
         source_width, source_height = first_section.page_width.mm, first_section.page_height.mm
         target_width, target_height = (height, width) if source_width > source_height else (width, height)
         if source_width > 0 and source_height > 0:
             source_scale = min(1.0, target_width / source_width, target_height / source_height)
+            source_content_width = source_width - first_section.left_margin.mm - first_section.right_margin.mm
+            source_content_height = source_height - first_section.top_margin.mm - first_section.bottom_margin.mm
+            target_content_width = width - book.margin_inside_mm - book.margin_outside_mm
+            target_content_height = height - book.margin_top_mm - book.margin_bottom_mm
+            if source_content_width > 0:
+                source_width_scale = min(1.0, target_content_width / source_content_width)
+            if source_content_height > 0:
+                source_height_scale = min(1.0, target_content_height / source_content_height)
+            # Rounded callout borders can be a little wider than the source
+            # text area. Use the actual fitted border scale for its QR image,
+            # positioned contents and text so they remain in proportion.
+            framed_tag = "{http://schemas.microsoft.com/office/word/2010/wordprocessingShape}wsp"
+            for anchor in doc.element.body.iter(qn("wp:anchor")):
+                if not any(True for _ in anchor.iter(framed_tag)):
+                    continue
+                extent = anchor.find(qn("wp:extent"))
+                if extent is None:
+                    continue
+                frame_width = int(extent.get("cx", "0"))
+                frame_height = int(extent.get("cy", "0"))
+                if frame_width > 0 and frame_height > 0:
+                    frame_scale = min(int(Mm(target_content_width)) / frame_width,
+                                      int(Mm(target_content_height)) / frame_height, 1.0)
+                    source_scale = min(source_scale, frame_scale)
+            source_width_scale = min(source_width_scale, source_scale)
     for section in doc.sections:
         section.page_width = Mm(width)
         section.page_height = Mm(height)
@@ -203,14 +232,12 @@ def _style_word_chapter(source: Path, output: Path, book: Book) -> Path:
     if doc.settings.element.find(qn("w:mirrorMargins")) is None:
         doc.settings.element.append(OxmlElement("w:mirrorMargins"))
     fit_content_to_page(doc, width, height, book.margin_top_mm, book.margin_bottom_mm,
-                        book.margin_inside_mm, book.margin_outside_mm, source_scale)
-    normal = doc.styles["Normal"]
-    normal.font.name = book.body_font
-    normal.font.size = Pt(book.body_font_size)
-    normal.paragraph_format.line_spacing = Pt(book.line_spacing_pt)
+                        book.margin_inside_mm, book.margin_outside_mm, source_scale,
+                        source_width_scale, source_height_scale)
     alignments = {"left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER,
                   "right": WD_ALIGN_PARAGRAPH.RIGHT, "justify": WD_ALIGN_PARAGRAPH.JUSTIFY}
     body_alignment = alignments.get(book.paragraph_alignment, WD_ALIGN_PARAGRAPH.JUSTIFY)
+    framed_text = _framed_text_paragraphs(doc)
     for element in doc.element.body.iter(qn("w:p")):
         paragraph = Paragraph(element, doc._body)
         try:
@@ -220,6 +247,12 @@ def _style_word_chapter(source: Path, output: Path, book: Book) -> Path:
         is_title = style_name == "title"
         is_heading = style_name.startswith("heading")
         original_alignment = paragraph.alignment
+        if element in framed_text:
+            # These paragraphs sit below a floating border shape. Preserve
+            # their indents and alignment, scale explicit formatting, and let
+            # inherited body text use the selected book font and size.
+            _scale_framed_paragraph(paragraph, source_scale)
+            continue
         structured = preserve_structured_alignment(paragraph)
         family = book.heading_font if is_heading or is_title else book.body_font
         size = book.title_font_size if is_title else book.heading_font_size if is_heading else book.body_font_size
@@ -238,6 +271,13 @@ def _style_word_chapter(source: Path, output: Path, book: Book) -> Path:
             paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
         elif is_heading:
             paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        elif has_drawing and original_alignment not in (
+            WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT
+        ):
+            # Justification stretches short lines beside floating pictures
+            # across the full page width, even where the image leaves only a
+            # narrow column for text.
+            paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
         elif structured:
             paragraph.alignment = original_alignment if original_alignment in (
                 WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT
@@ -247,6 +287,11 @@ def _style_word_chapter(source: Path, output: Path, book: Book) -> Path:
         for run in paragraph.runs:
             run.font.name = family
             run.font.size = Pt(size)
+    # Apply the base font after preserving explicit callout formatting.
+    normal = doc.styles["Normal"]
+    normal.font.name = book.body_font
+    normal.font.size = Pt(book.body_font_size)
+    normal.paragraph_format.line_spacing = Pt(book.line_spacing_pt)
     output.parent.mkdir(parents=True, exist_ok=True)
     doc.save(output)
     return output

@@ -6,6 +6,9 @@ from .. import __version__
 
 
 RELEASES = [
+    ("0.8.0", "Book chapter image and callout alignment",
+     "Prevented stretched spacing beside floating pictures in book chapters. Preserved callout paragraph padding and alignment, "
+     "kept rounded borders and QR images together when resizing, and scaled floating-object positions to the available page area."),
     ("0.7.3", "Word image scaling and paragraph layout fixes",
      "Scaled inline and floating Word images and text boxes in proportion to the source and output page sizes, "
      "preserving aspect ratios and margins. Preserved verse, short headings, lists, quiz choices and manually "

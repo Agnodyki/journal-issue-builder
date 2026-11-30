@@ -75,7 +75,9 @@ def text_width_mm(layout: LayoutSettings) -> float:
 def fit_content_to_page(document, page_width_mm: float, page_height_mm: float,
                         margin_top_mm: float, margin_bottom_mm: float,
                         margin_inside_mm: float, margin_outside_mm: float,
-                        source_scale: float = 1.0) -> None:
+                        source_scale: float = 1.0,
+                        source_width_scale: float | None = None,
+                        source_height_scale: float | None = None) -> None:
     """Fit inline and floating Word objects, plus tables, to the text area."""
     max_width_mm = page_width_mm - margin_inside_mm - margin_outside_mm
     max_height_mm = page_height_mm - margin_top_mm - margin_bottom_mm
@@ -113,31 +115,49 @@ def fit_content_to_page(document, page_width_mm: float, page_height_mm: float,
             if cx <= 0 or cy <= 0:
                 continue
             max_w_emu, max_h_emu = int(max_width), int(max_height)
-            ratio = min(source_scale, max_w_emu / cx, max_h_emu / cy)
-            if ratio < 1.0:
-                cx, cy = max(1, int(cx * ratio)), max(1, int(cy * ratio))
+            framed_tag = "{http://schemas.microsoft.com/office/word/2010/wordprocessingShape}wsp"
+            is_text_frame = any(True for _ in anchor.iter(framed_tag))
+            width_ratio = min(source_scale, max_w_emu / cx)
+            # The rounded border is a backdrop for following body paragraphs,
+            # which reflow at the book's readable body size. Fit its width to
+            # the printable area and keep most of its authored height so those
+            # lines remain enclosed instead of escaping the bottom border.
+            frame_height_scale = max(source_scale, 0.86) if is_text_frame else source_scale
+            height_ratio = min(frame_height_scale, max_h_emu / cy)
+            if width_ratio < 1.0 or height_ratio < 1.0:
+                cx, cy = max(1, int(cx * width_ratio)), max(1, int(cy * height_ratio))
                 extent.set("cx", str(cx)); extent.set("cy", str(cy))
                 for drawing_extent in anchor.iter(qn("a:ext")):
                     drawing_extent.set("cx", str(cx)); drawing_extent.set("cy", str(cy))
             pos_h = anchor.find(qn("wp:positionH"))
-            if pos_h is not None and pos_h.get("relativeFrom") in ("page", "column", "margin"):
+            if pos_h is not None:
                 offset = pos_h.find(qn("wp:posOffset"))
                 if offset is not None:
+                    offset_scale = source_scale
+                    if pos_h.get("relativeFrom") in ("column", "margin") and source_width_scale is not None:
+                        offset_scale = source_width_scale
+                    x = int(int(offset.text or 0) * offset_scale)
                     if pos_h.get("relativeFrom") == "page":
                         lower, upper = min_x, max(min_x, max_x - cx)
+                        x = min(max(x, lower), upper)
                     else:
-                        lower, upper = 0, max(0, max_w_emu - cx)
-                    x = min(max(int(offset.text or 0), lower), upper)
+                        # Word uses small negative column/margin offsets to
+                        # place frames just beyond the text area. Keep those
+                        # offsets when the page is scaled; clamping them to
+                        # zero shifts rounded callout borders over their text.
+                        pass
                     offset.text = str(x)
             pos_v = anchor.find(qn("wp:positionV"))
-            if pos_v is not None and pos_v.get("relativeFrom") in ("page", "margin"):
+            if pos_v is not None:
                 offset = pos_v.find(qn("wp:posOffset"))
                 if offset is not None:
+                    offset_scale = source_scale
+                    if pos_v.get("relativeFrom") in ("paragraph", "margin") and source_height_scale is not None:
+                        offset_scale = source_height_scale
+                    y = int(int(offset.text or 0) * offset_scale)
                     if pos_v.get("relativeFrom") == "page":
                         lower, upper = min_y, max(min_y, max_y - cy)
-                    else:
-                        lower, upper = 0, max(0, max_h_emu - cy)
-                    y = min(max(int(offset.text or 0), lower), upper)
+                        y = min(max(y, lower), upper)
                     offset.text = str(y)
         except (TypeError, ValueError):
             continue
@@ -189,6 +209,48 @@ def preserve_structured_alignment(paragraph) -> bool:
     if ppr is not None and ppr.find(qn("w:numPr")) is not None:
         return True
     return len(text) <= 80
+
+
+def _has_framed_shape(paragraph) -> bool:
+    """Whether paragraph text is laid over a floating DrawingML text frame."""
+    tag = "{http://schemas.microsoft.com/office/word/2010/wordprocessingShape}wsp"
+    return any(True for _ in paragraph._p.iter(tag))
+
+
+def _framed_text_paragraphs(document) -> set:
+    """Find paragraphs following a floating border shape and inside its frame."""
+    paragraphs = list(document.element.body.iter(qn("w:p")))
+    framed = set()
+    for index, element in enumerate(paragraphs):
+        if not _has_framed_shape(Paragraph(element, document._body)):
+            continue
+        for following in paragraphs[index + 1:]:
+            paragraph = Paragraph(following, document._body)
+            if not paragraph.text.strip():
+                break
+            framed.add(following)
+    return framed
+
+
+def _scale_framed_paragraph(paragraph, scale: float) -> None:
+    """Scale a framed callout's typography and spacing with its resized shape."""
+    if scale >= 1:
+        return
+    fmt = paragraph.paragraph_format
+    for name in ("left_indent", "right_indent", "first_line_indent", "space_before", "space_after"):
+        value = getattr(fmt, name)
+        if value is not None:
+            setattr(fmt, name, Pt(value.pt * scale))
+    line_spacing = fmt.line_spacing
+    if line_spacing is not None and not isinstance(line_spacing, (int, float)):
+        fmt.line_spacing = Pt(line_spacing.pt * scale)
+    elif line_spacing is None:
+        # Do not let the newly applied book Normal style impose its full-size
+        # fixed leading on text that has been scaled down with the frame.
+        fmt.line_spacing_rule = WD_LINE_SPACING.SINGLE
+    for run in paragraph.runs:
+        if run.font.size is not None:
+            run.font.size = Pt(run.font.size.pt * scale)
 
 
 # --------------------------------------------------------------------------- fonts

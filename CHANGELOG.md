@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+- Prevent stretched spacing in book chapter paragraphs that wrap around floating pictures.
+- Keep rounded audio callout text, borders and QR images aligned when fitting Word chapters to book pages.
+- Scale floating object offsets against the available page area and preserve negative offsets used by border shapes.
+
 ## 0.7.3
 
 - Scale inline and floating Word images and text boxes in proportion to the source-to-output page size, preserving aspect ratios and keeping page-anchored objects within the selected margins.
@@ -66,4 +72,4 @@
 
 ## Earlier releases
 
-See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.7.3.
+See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.8.0.
