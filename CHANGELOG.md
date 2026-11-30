@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.2
+
+- Keep loosely spaced lines from searchable PDFs together as paragraphs during extraction, preserving paragraph flow and justification when journal styling is applied.
+
 ## 0.9.1
 
 - Added per-reference save actions to online reference review, alongside save-all.

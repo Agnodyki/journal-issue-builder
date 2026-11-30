@@ -6,6 +6,8 @@ from .. import __version__
 
 
 RELEASES = [
+    ("0.9.2", "Searchable PDF paragraph reconstruction",
+     "Keeps loosely spaced source lines together as paragraphs during PDF extraction so text flows and justifies correctly after journal styling."),
     ("0.9.1", "Reference row saving and book alignment fix",
      "Added a save action to each reference row while keeping save-all. Preserved explicit paragraph justification "
      "for book text that follows a bold heading after a manual line break."),

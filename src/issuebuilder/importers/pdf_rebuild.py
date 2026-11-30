@@ -81,7 +81,10 @@ def extract_layout_pdf(source: Path, target: Path) -> tuple[list[str], list[str]
                 previous = current[-1]
                 gap = line.top - previous.bottom
                 size_change = abs(line.size - previous.size) > max(1.5, base_size * 0.18)
-                if gap > max(5.0, base_size * 0.55) or size_change:
+                # Many searchable PDFs use loose leading (for example 20 pt
+                # baselines with 12 pt text). Treat that as line spacing, not
+                # a new paragraph, while still splitting at paragraph gaps.
+                if gap > max(8.0, base_size * 0.75) or size_change:
                     groups.append(current)
                     current = []
             current.append(line)
