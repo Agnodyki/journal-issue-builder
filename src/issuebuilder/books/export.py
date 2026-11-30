@@ -279,7 +279,8 @@ def _style_word_chapter(source: Path, output: Path, book: Book) -> Path:
             paragraph.alignment = body_alignment
         elif structured:
             paragraph.alignment = original_alignment if original_alignment in (
-                WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT
+                WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT,
+                WD_ALIGN_PARAGRAPH.JUSTIFY,
             ) else WD_ALIGN_PARAGRAPH.LEFT
         else:
             paragraph.alignment = body_alignment

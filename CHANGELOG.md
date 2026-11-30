@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1
+
+- Added per-reference save actions to online reference review, alongside save-all.
+- Preserve explicit justification for structured book paragraphs with a heading and body separated by a manual line break.
+
 ## 0.9.0
 
 - Added five journal page design systems with editable journal-specific cover and front-matter text and custom colours.
@@ -78,4 +83,4 @@
 
 ## Earlier releases
 
-See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.9.0.
+See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.9.1.

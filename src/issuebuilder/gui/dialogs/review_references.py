@@ -7,7 +7,7 @@ import time
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel,
                                QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ...references import check_reference
@@ -24,20 +24,24 @@ class ReferenceReviewDialog(QDialog):
         self.save_article = save_article
         self.rows: list[tuple[int, object]] = []
         self.worker: Worker | None = None
+        self.saved_changes = False
+        self._loading_rows = False
         self.setWindowTitle("Check and format references")
         self.resize(1100, 620)
 
-        self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Online check", "Best result", "Works Cited entry (editable)"])
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Online check", "Best result", "Works Cited entry (editable)", "Save"])
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().resizeSection(0, 160)
         self.table.horizontalHeader().resizeSection(1, 260)
+        self.table.horizontalHeader().resizeSection(3, 145)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setWordWrap(True)
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked |
                                    QAbstractItemView.EditTrigger.EditKeyPressed |
                                    QAbstractItemView.EditTrigger.SelectedClicked)
+        self.table.itemChanged.connect(self._citation_edited)
 
         self.note = QLabel("Each reference is sent to Crossref, OpenAlex and Google Books for lookup. OpenAlex is used when Crossref has no close match. A database record is evidence that a work is indexed, "
                            "not proof that every detail in the submitted citation is correct. Review each match "
@@ -57,7 +61,7 @@ class ReferenceReviewDialog(QDialog):
         buttons_row.addStretch()
 
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        box.button(QDialogButtonBox.StandardButton.Save).setText("Save references")
+        box.button(QDialogButtonBox.StandardButton.Save).setText("Save all and close")
         box.accepted.connect(self.commit)
         box.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
@@ -75,6 +79,7 @@ class ReferenceReviewDialog(QDialog):
             self.apply_button.setEnabled(False)
 
     def _load_blocks(self) -> None:
+        self._loading_rows = True
         self.rows.clear()
         for index, block in enumerate(self.article.blocks):
             if block.label != "references" or not block.text.strip() or _HEADING.match(block.text):
@@ -102,7 +107,20 @@ class ReferenceReviewDialog(QDialog):
             self.table.setItem(row, 0, status_item)
             self.table.setItem(row, 1, best_item)
             self.table.setItem(row, 2, citation)
+            save_button = QPushButton("Saved" if block.reference_saved else "Save this reference")
+            save_button.setEnabled(not block.reference_saved)
+            save_button.clicked.connect(lambda _checked=False, row=row: self.save_row(row))
+            self.table.setCellWidget(row, 3, save_button)
             self.table.setRowHeight(row, 76)
+        self._loading_rows = False
+
+    def _citation_edited(self, item: QTableWidgetItem) -> None:
+        if self._loading_rows or item.column() != 2:
+            return
+        button = self.table.cellWidget(item.row(), 3)
+        if button is not None:
+            button.setText("Save changes")
+            button.setEnabled(True)
 
     def check_all(self) -> None:
         if self.worker and self.worker.isRunning():
@@ -110,6 +128,10 @@ class ReferenceReviewDialog(QDialog):
         refs = [(index, self.table.item(row, 2).text()) for row, (index, _block) in enumerate(self.rows)]
         self.check_button.setEnabled(False)
         self.apply_button.setEnabled(False)
+        for row in range(self.table.rowCount()):
+            button = self.table.cellWidget(row, 3)
+            if button is not None:
+                button.setEnabled(False)
         self.progress.setText(f"Checking {len(refs)} reference(s)…")
 
         def job(report):
@@ -135,6 +157,9 @@ class ReferenceReviewDialog(QDialog):
             status_item = self.table.item(row, 0)
             status_item.setText(status)
             status_item.setData(Qt.ItemDataRole.UserRole, result)
+            save_button = self.table.cellWidget(row, 3)
+            if save_button is not None:
+                save_button.setText("Save this reference")
             title = result.get("match") or "No record found"
             provider = result.get("provider") or ""
             score = result.get("score", 0)
@@ -146,11 +171,19 @@ class ReferenceReviewDialog(QDialog):
             self.table.item(row, 1).setText(best)
         self.check_button.setEnabled(True)
         self.apply_button.setEnabled(True)
+        for row in range(self.table.rowCount()):
+            button = self.table.cellWidget(row, 3)
+            if button is not None:
+                button.setEnabled(True)
         self.progress.setText("Online lookup finished. Select a row and inspect its result before using it.")
 
     def _checks_failed(self, message: str) -> None:
         self.check_button.setEnabled(True)
         self.apply_button.setEnabled(True)
+        for row in range(self.table.rowCount()):
+            button = self.table.cellWidget(row, 3)
+            if button is not None:
+                button.setEnabled(True)
         self.progress.setText("Online lookup failed.")
         error(self, "Reference lookup", message)
 
@@ -183,31 +216,52 @@ class ReferenceReviewDialog(QDialog):
         else:
             self.progress.setText("There is no online record link for this reference.")
 
-    def commit(self) -> None:
-        changed = []
-        for row, (block_index, block) in enumerate(self.rows):
-            citation = self.table.item(row, 2)
-            updated = citation.text().strip()
-            old = block.text
-            block.text = updated
-            block.italic_terms = citation.data(Qt.ItemDataRole.UserRole + 1) or []
-            block.reference_style = citation.data(Qt.ItemDataRole.UserRole + 2) or ("mla9" if old != updated else "")
-            result = self.table.item(row, 0).data(Qt.ItemDataRole.UserRole) or {}
-            if result:
-                block.reference_status = result.get("status", "checked")
-                block.reference_source = result.get("provider", "")
-                block.reference_match = result.get("match", "")
-                block.reference_match_url = result.get("url", "")
-                block.reference_score = float(result.get("score", 0.0))
-            if old != updated:
-                changed.append((old, updated))
-        if changed:
+    def _apply_row(self, row: int) -> tuple[object, str, str]:
+        _block_index, block = self.rows[row]
+        citation = self.table.item(row, 2)
+        old = block.text
+        updated = citation.text().strip()
+        block.text = updated
+        block.italic_terms = citation.data(Qt.ItemDataRole.UserRole + 1) or []
+        block.reference_style = citation.data(Qt.ItemDataRole.UserRole + 2) or ("mla9" if old != updated else "")
+        result = self.table.item(row, 0).data(Qt.ItemDataRole.UserRole) or {}
+        if result:
+            block.reference_status = result.get("status", "checked")
+            block.reference_source = result.get("provider", "")
+            block.reference_match = result.get("match", "")
+            block.reference_match_url = result.get("url", "")
+            block.reference_score = float(result.get("score", 0.0))
+        block.reference_saved = True
+        button = self.table.cellWidget(row, 3)
+        if button is not None:
+            button.setText("Saved")
+            button.setEnabled(False)
+        return block, old, updated
+
+    def _record_changes(self, changes: list[tuple[str, str]]) -> None:
+        if changes:
             self.article.correction_log.append({
                 "time": datetime.now().astimezone().isoformat(timespec="minutes"),
                 "action": "Reference list edited",
-                "details": f"Saved {len(changed)} reference change(s); MLA 9 output is applied during article export.",
+                "details": f"Saved {len(changes)} reference change(s); MLA 9 output is applied during article export.",
             })
+
+    def save_row(self, row: int) -> None:
+        _block, old, updated = self._apply_row(row)
+        self._record_changes([(old, updated)] if old != updated else [])
         self.save_article()
+        self.saved_changes = True
+        self.progress.setText(f"Reference {row + 1} saved. Other rows remain unchanged until you save them.")
+
+    def commit(self) -> None:
+        changes = []
+        for row in range(len(self.rows)):
+            _block, old, updated = self._apply_row(row)
+            if old != updated:
+                changes.append((old, updated))
+        self._record_changes(changes)
+        self.save_article()
+        self.saved_changes = True
         self.accept()
 
     def reject(self) -> None:

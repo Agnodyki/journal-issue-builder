@@ -390,7 +390,8 @@ class ReviewScreen(QWidget):
         if self.article is None:
             return
         dialog = ReferenceReviewDialog(self.article, self.save, self)
-        if dialog.exec():
+        dialog.exec()
+        if dialog.saved_changes:
             self.fill_table()
             self.preview_timer.start()
 

@@ -293,6 +293,7 @@ class Block(Record):
     reference_match: str = ""
     reference_match_url: str = ""
     reference_score: float = 0.0
+    reference_saved: bool = False
 
 
 @dataclass

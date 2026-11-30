@@ -6,6 +6,9 @@ from .. import __version__
 
 
 RELEASES = [
+    ("0.9.1", "Reference row saving and book alignment fix",
+     "Added a save action to each reference row while keeping save-all. Preserved explicit paragraph justification "
+     "for book text that follows a bold heading after a manual line break."),
     ("0.9.0", "Journal page designs and reference checking",
      "Added selectable journal page designs with editable cover and front-matter content. Added online reference lookup "
      "through Crossref and OpenAlex, Google Books for books, and editor-approved MLA 9 formatting. Fixed justification "
