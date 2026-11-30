@@ -17,6 +17,7 @@ from ...analyzer.rules import LABELS, LOW_CONFIDENCE
 from ...builder.article import article_pdf_path, build_articles
 from ...importers.convert import article_text_path, prepare_pdf_text
 from ...settings.models import MODE_JOURNAL, Block
+from ..dialogs.review_references import ReferenceReviewDialog
 from ..common import AppState, ClickOnlyComboBox, Worker, ask, combo, error, info, note, open_file, set_combo
 from .issue import ArticleDialog, STATUS_LABELS
 
@@ -59,12 +60,16 @@ class ReviewScreen(QWidget):
         self.details_button = QPushButton("Edit title and authors…")
         self.details_button.setToolTip("Correct the contents-page details, including for PDF articles.")
         self.details_button.clicked.connect(self.edit_article_details)
+        self.references_button = QPushButton("Check / format references…")
+        self.references_button.setToolTip("Look up reference metadata online and apply approved MLA 9 entries")
+        self.references_button.clicked.connect(self.review_references)
         top = QHBoxLayout()
         top.addWidget(QLabel("Article"))
         top.addWidget(self.picker, 1)
         top.addWidget(QLabel("Status"))
         top.addWidget(self.status)
         top.addWidget(self.details_button)
+        top.addWidget(self.references_button)
 
         self.pdf_step1 = QPushButton("Step 1: OCR / extract and map layout")
         self.pdf_step1.clicked.connect(self.prepare_selected_pdf)
@@ -227,10 +232,12 @@ class ReviewScreen(QWidget):
             self.article = None
             self.table.setRowCount(0)
             self.details_button.setEnabled(False)
+            self.references_button.setEnabled(False)
             self.pdf_workflow.setVisible(False)
             return
         self.article = self.state.issue.load_article(article_id)
         self.details_button.setEnabled(self.article is not None)
+        self.references_button.setEnabled(self.article is not None)
         self.loading = True
         set_combo(self.status, self.article.review_status)
         self.loading = False
@@ -378,6 +385,14 @@ class ReviewScreen(QWidget):
                 return
 
     # ------------------------------------------------------------------ editing
+
+    def review_references(self) -> None:
+        if self.article is None:
+            return
+        dialog = ReferenceReviewDialog(self.article, self.save, self)
+        if dialog.exec():
+            self.fill_table()
+            self.preview_timer.start()
 
     def save(self) -> None:
         self.state.issue.save_article(self.article)

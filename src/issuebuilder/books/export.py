@@ -274,10 +274,9 @@ def _style_word_chapter(source: Path, output: Path, book: Book) -> Path:
         elif has_drawing and original_alignment not in (
             WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT
         ):
-            # Justification stretches short lines beside floating pictures
-            # across the full page width, even where the image leaves only a
-            # narrow column for text.
-            paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            # Keep body paragraphs justified when they wrap beside a floating
+            # picture; Word will justify each line to the available text width.
+            paragraph.alignment = body_alignment
         elif structured:
             paragraph.alignment = original_alignment if original_alignment in (
                 WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT

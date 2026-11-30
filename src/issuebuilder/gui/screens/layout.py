@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFontComboBox,
                                QTextEdit, QVBoxLayout, QWidget)
 
 from ...settings.models import ANY, LEFT, RIGHT, LayoutSettings
+from ...settings.designs import palette
 from ...settings.script_fonts import SUPPORTED_SCRIPTS, import_user_font
 from ..common import AppState, info, int_spin, note, set_combo, spin
 
@@ -211,6 +212,7 @@ class LayoutScreen(QWidget):
         page_preview_group = QGroupBox("Live page preview")
         preview_layout = QVBoxLayout(page_preview_group)
         self.preview_element = combo([
+            ("front_cover", "Front cover"), ("back_cover", "Back cover"),
             ("title_page", "Title page"), ("imprint", "Copyright and imprint"),
             ("masthead", "Editorial board"), ("contents", "Contents"), ("article", "Article page"),
             ("aims_scope", "Aims and scope"), ("notes_for_authors", "Notes for authors"),
@@ -337,16 +339,27 @@ class LayoutScreen(QWidget):
         size = self.body_size.value()
         alignment = self.paragraph_alignment.currentData() or "justify"
         paragraph_spacing = self.paragraph_space_after.value()
+        primary, accent, pale = palette(journal)
         logo = journal_folder.logo_path(journal)
         logo_html = (f"<img src='{logo.resolve().as_uri()}' style='max-width:110px; max-height:70px; margin:8px 0 18px'>"
                      if logo and logo.is_file() and selected == "title_page" else "")
         articles = issue_folder.load_articles(settings)
-        if selected == "title_page":
+        if selected == "front_cover":
+            contents = (f"<div class='cover-mark'>[JOURNAL LOGO]</div><h1>{esc(journal.title)}</h1>"
+                        f"<h2>{esc(settings.title or journal.cover_tagline)}</h2>"
+                        f"<p>Volume {settings.volume} · Issue {settings.number} · {esc(settings.month)} {settings.year}</p>"
+                        f"<p>{esc(journal.print_issn)}</p><div class='publisher'>{esc(journal.publisher)}</div>")
+        elif selected == "back_cover":
+            contents = (f"<h2>{esc(journal.title)}</h2><p>{esc(journal.back_cover_text or journal.aims_scope)}</p>"
+                        f"<p><b>Submit your work</b><br>{esc(journal.website)}</p>"
+                        f"<p>{esc(journal.publisher)} · {esc(journal.email)}</p>")
+        elif selected == "title_page":
             issn = " · ".join(value for value in (
                 f"Print ISSN {journal.print_issn}" if journal.print_issn else "",
                 f"Online ISSN {journal.e_issn}" if journal.e_issn else "") if value)
             contents = (f"{logo_html}<h1>{esc(journal.title)}</h1>"
                         f"<h2>{esc(settings.title)}</h2>"
+                        f"<p>{esc(journal.cover_tagline)}</p>"
                         f"<p>Volume {settings.volume} · Issue {settings.number} · {esc(settings.month)} {settings.year}</p>"
                         f"<p>{esc(issn)}</p><div class='publisher'>{esc(journal.publisher)}</div>")
         elif selected == "imprint":
@@ -361,11 +374,13 @@ class LayoutScreen(QWidget):
                       [f"<li>{esc(name)} — Editor</li>" for name in journal.editors] +
                       [f"<li>{esc(person.name)} — {esc(person.role)} · {esc(person.institution)}</li>"
                        for person in journal.board])
-            contents = f"<h2>{esc(journal.title)}</h2><h3>Editorial Board</h3><ul>{''.join(people)}</ul>"
+            contents = (f"<h2>{esc(journal.title)}</h2><h3>{esc(journal.editorial_heading or 'Editorial Board')}</h3>"
+                        f"<ul>{''.join(people)}</ul>")
         elif selected == "contents":
             rows = "".join(f"<li>{esc(article.title or article.source_name)}"
                            f"<br><small>{esc(', '.join(article.authors))}</small></li>" for article in articles)
-            contents = f"<h2>Contents</h2><p>Volume {settings.volume} · Issue {settings.number}</p><ol>{rows}</ol>"
+            contents = (f"<h2>{esc(journal.contents_heading or 'Contents')}</h2>"
+                        f"<p>Volume {settings.volume} · Issue {settings.number}</p><ol>{rows}</ol>")
         elif selected == "article":
             article = next((a for a in articles if a.include), None)
             title = article.title if article else "Sample article title"
@@ -388,15 +403,20 @@ class LayoutScreen(QWidget):
         margin_outside = max(10, min(50, int(self.margins["margin_outside"].value() * 1.1)))
         page_header = (f"<div class='page-header'>{esc(journal.short_title)}"
                        f"<span>{esc(settings.title or 'Current issue')}</span></div>"
-                       if self.header_on.isChecked() and selected not in ("title_page", "inside_front_cover") else "")
+                       if self.header_on.isChecked() and selected not in ("front_cover", "back_cover", "title_page",
+                                                                            "inside_front_cover") else "")
         page_number = ("<div class='page-number'>1</div>"
-                       if selected not in ("title_page", "inside_front_cover") else "")
+                       if selected not in ("front_cover", "back_cover", "title_page", "inside_front_cover") else "")
+        preview_bg = primary if selected == "front_cover" else pale if selected == "back_cover" else "#ffffff"
+        preview_fg = "#ffffff" if selected == "front_cover" else "#1f2937"
+        preview_heading = "#ffffff" if selected == "front_cover" else primary
         html = ("<html><body style='background:#e7edf4; margin:12px;'>"
                 f"<article style='box-sizing:border-box; width:300px; min-height:390px; margin:auto; "
                 f"padding:{margin_top}px {margin_outside}px {margin_bottom}px {margin_inside}px; "
-                f"background:white; color:#1f2937; box-shadow:0 2px 8px #94a3b8; font-family:{body_font}; font-size:{size}pt; "
+                f"background:{preview_bg}; color:{preview_fg}; border-bottom:5px solid {accent}; "
+                f"box-shadow:0 2px 8px #94a3b8; font-family:{body_font}; font-size:{size}pt; "
                 f"line-height:1.4; text-align:{alignment};'>"
-                f"<style>p{{margin-bottom:{paragraph_spacing}pt}} h1,h2,h3{{font-family:{heading_font};text-align:center}} h1{{font-size:1.45em}} "
+                f"<style>p{{margin-bottom:{paragraph_spacing}pt}} h1,h2,h3{{font-family:{heading_font};text-align:center;color:{preview_heading}}} h1{{font-size:1.45em}} "
                 "h2{font-size:1.2em} h3{font-size:1em} .publisher{text-align:center;margin-top:55px} "
                 ".byline{text-align:center;font-style:italic} .status{color:#b45309;font-size:9pt} "
                 ".page-header{font-size:8pt;border-bottom:1px solid #94a3b8;padding-bottom:8px;margin-bottom:18px} "

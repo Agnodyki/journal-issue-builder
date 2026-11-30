@@ -101,6 +101,15 @@ class JournalSettings(Record):
     default_binding: str = STAPLE
     notes_for_authors: str = ("Manuscripts should be submitted in DOC, DOCX or ODT format with an "
                               "abstract of not more than 250 words and five keywords.")
+    # The selected visual system is journal-wide; issue details and page text
+    # remain editable in the journal and issue screens.
+    design_template: str = "classic"
+    design_primary_color: str = "#17324D"
+    design_accent_color: str = "#B58A3A"
+    cover_tagline: str = ""
+    back_cover_text: str = ""
+    contents_heading: str = "Contents"
+    editorial_heading: str = "Editorial Board"
 
 
 # --------------------------------------------------------------------------- issue settings
@@ -277,6 +286,13 @@ class Block(Record):
     confidence: float = 0.5
     confirmed: bool = False
     source_indices: list[int] = field(default_factory=list)
+    reference_style: str = ""
+    italic_terms: list[str] = field(default_factory=list)
+    reference_status: str = "unchecked"
+    reference_source: str = ""
+    reference_match: str = ""
+    reference_match_url: str = ""
+    reference_score: float = 0.0
 
 
 @dataclass

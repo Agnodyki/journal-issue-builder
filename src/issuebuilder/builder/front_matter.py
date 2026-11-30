@@ -20,6 +20,7 @@ from docx.shared import Mm, Pt, RGBColor
 
 from ..settings.defaults import PAPER_SIZES_MM
 from ..settings.models import Article, IssueSettings, JournalSettings, LayoutSettings
+from ..settings.designs import palette
 from ..settings.script_fonts import script_font, scripts_in
 from ..tools import libreoffice
 from .word_layout import set_run_font, set_style_font, setup_pages, text_width_mm
@@ -39,8 +40,11 @@ class ContentsEntry:
 class Page:
     """Small helper so the page builders below read like a description."""
 
-    def __init__(self, layout: LayoutSettings):
+    def __init__(self, layout: LayoutSettings, journal: JournalSettings | None = None):
         self.layout = layout
+        self.journal = journal
+        self.primary = RGBColor.from_string(palette(journal)[0].lstrip("#")) if journal else None
+        self.accent = RGBColor.from_string(palette(journal)[1].lstrip("#")) if journal else None
         self.doc = Document()
         setup_pages(self.doc, layout)
         set_style_font(self.doc.styles["Normal"], layout.body_font, layout.body_pt, layout.indic_font)
@@ -114,15 +118,19 @@ def _issn_line(journal: JournalSettings) -> str:
 # --------------------------------------------------------------------------- pages
 
 def title_page(journal: JournalSettings, issue: IssueSettings, layout: LayoutSettings, logo: Path | None) -> Page:
-    page = Page(layout)
+    page = Page(layout, journal)
     _, height = PAPER_SIZES_MM[layout.page_size]
     top = height * 0.12
     if logo:
         page.picture(logo, min(32, page.text_width / 3), before=top * 2.83 / 2)
         top = 0
-    page.para(journal.title, size=layout.title_pt + 5, bold=True, before=top * 2.83, after=10)
+    page.para(journal.title, size=layout.title_pt + 5, bold=True, before=top * 2.83, after=10,
+              colour=page.primary)
     if issue.title:
         page.para(issue.title, size=layout.subtitle_pt + 1, italic=True, after=10)
+    if journal.cover_tagline:
+        page.para(journal.cover_tagline, size=layout.abstract_pt, italic=True, after=8,
+                  colour=page.accent)
     page.para(_issue_line(issue), size=layout.body_pt + 1, before=18, after=4)
     page.para(_issn_line(journal), size=layout.abstract_pt, after=4)
     page.para(journal.publisher, size=layout.body_pt, bold=True, before=height * 0.25 * 2.83)
@@ -135,9 +143,9 @@ def title_page(journal: JournalSettings, issue: IssueSettings, layout: LayoutSet
 
 def imprint_page(journal: JournalSettings, issue: IssueSettings, layout: LayoutSettings) -> Page:
     """Copyright and imprint (verso of the title page)."""
-    page = Page(layout)
+    page = Page(layout, journal)
     small = layout.abstract_pt
-    page.para(journal.title, size=layout.body_pt, bold=True, align=LEFT, after=2)
+    page.para(journal.title, size=layout.body_pt, bold=True, align=LEFT, after=2, colour=page.primary)
     page.para(f"{journal.frequency} journal  •  {_issue_line(issue)}", size=small, align=LEFT, after=2)
     page.para(_issn_line(journal), size=small, align=LEFT, after=10)
     for heading, text in (
@@ -149,7 +157,7 @@ def imprint_page(journal: JournalSettings, issue: IssueSettings, layout: LayoutS
     ):
         if not text:
             continue
-        page.para(heading, size=small, bold=True, align=LEFT, before=6)
+        page.para(heading, size=small, bold=True, align=LEFT, before=6, colour=page.accent)
         for line in text.split("\n"):
             page.para(line, size=small, align=LEFT)
     if journal.doi_prefix:
@@ -161,13 +169,14 @@ def imprint_page(journal: JournalSettings, issue: IssueSettings, layout: LayoutS
 
 
 def masthead_page(journal: JournalSettings, layout: LayoutSettings) -> Page:
-    page = Page(layout)
-    page.para(journal.title, size=layout.body_pt, bold=True, after=3)
+    page = Page(layout, journal)
+    page.para(journal.title, size=layout.body_pt, bold=True, after=3, colour=page.primary)
     if journal.print_issn or journal.e_issn:
         page.para(_issn_line(journal), size=layout.abstract_pt, after=2)
     if journal.website:
         page.para(journal.website, size=layout.abstract_pt, after=8)
-    page.para("Editorial Board", size=layout.h1_pt + 1, bold=True, font=layout.heading_font, after=12)
+    page.para(journal.editorial_heading or "Editorial Board", size=layout.h1_pt + 1, bold=True,
+              font=layout.heading_font, after=12, colour=page.primary)
     if journal.editor_in_chief:
         page.para("Editor-in-Chief", size=layout.abstract_pt, bold=True, before=4)
         page.para(journal.editor_in_chief, size=layout.body_pt)
@@ -189,8 +198,9 @@ def masthead_page(journal: JournalSettings, layout: LayoutSettings) -> Page:
 
 def contents_page(journal: JournalSettings, issue: IssueSettings, layout: LayoutSettings,
                   entries: list[ContentsEntry]) -> Page:
-    page = Page(layout)
-    page.para("Contents", size=layout.h1_pt + 2, bold=True, font=layout.heading_font, after=4)
+    page = Page(layout, journal)
+    page.para(journal.contents_heading or "Contents", size=layout.h1_pt + 2, bold=True,
+              font=layout.heading_font, after=4, colour=page.primary)
     page.para(_issue_line(issue), size=layout.abstract_pt, after=12)
     tab_at = Mm(page.text_width)
     kinds = {e.kind for e in entries}
@@ -198,7 +208,7 @@ def contents_page(journal: JournalSettings, issue: IssueSettings, layout: Layout
     for entry in entries:
         if len(kinds) > 1 and entry.kind != previous_kind:
             page.para(_plural(entry.kind).upper(), size=layout.abstract_pt - 0.5, bold=True,
-                      font=layout.heading_font, align=LEFT, before=8, after=3)
+                      font=layout.heading_font, align=LEFT, before=8, after=3, colour=page.accent)
             previous_kind = entry.kind
         p = page.para(align=LEFT, before=5)
         p.paragraph_format.tab_stops.add_tab_stop(tab_at, WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
@@ -288,12 +298,16 @@ def offprint_details_page(journal: JournalSettings, issue: IssueSettings, layout
 def generated_front_cover(journal: JournalSettings, issue: IssueSettings, layout: LayoutSettings,
                           logo: Path | None) -> Page:
     """Plain front cover used when no cover picture has been uploaded."""
-    page = Page(layout)
+    page = Page(layout, journal)
     _, height = PAPER_SIZES_MM[layout.page_size]
     page.para(_issn_line(journal), size=layout.abstract_pt - 1, after=0)
-    page.para(journal.title, size=layout.title_pt + 9, bold=True, before=height * 0.18 * 2.83, after=10)
+    page.para(journal.title, size=layout.title_pt + 9, bold=True, before=height * 0.18 * 2.83, after=10,
+              colour=page.primary)
     if issue.title:
         page.para(issue.title, size=layout.subtitle_pt + 2, italic=True, after=6)
+    if journal.cover_tagline:
+        page.para(journal.cover_tagline, size=layout.abstract_pt, italic=True, after=8,
+                  colour=page.accent)
     page.para(_issue_line(issue), size=layout.body_pt + 1, before=10)
     if logo:
         page.picture(logo, 28, before=height * 0.12 * 2.83)
@@ -302,8 +316,11 @@ def generated_front_cover(journal: JournalSettings, issue: IssueSettings, layout
 
 
 def generated_back_cover(journal: JournalSettings, issue: IssueSettings, layout: LayoutSettings) -> Page:
-    page = Page(layout)
-    page.para(journal.title, size=layout.h1_pt + 1, bold=True, after=10, before=20)
+    page = Page(layout, journal)
+    page.para(journal.title, size=layout.h1_pt + 1, bold=True, after=10, before=20, colour=page.primary)
+    if journal.back_cover_text:
+        page.para(journal.back_cover_text, size=layout.abstract_pt, align=JUSTIFY, after=10,
+                  colour=page.accent)
     if journal.aims_scope:
         page.para("Aims and Scope", size=layout.abstract_pt, bold=True, before=6, after=2)
         page.para(journal.aims_scope, size=layout.abstract_pt, align=JUSTIFY)

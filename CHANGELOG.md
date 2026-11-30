@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+- Added five journal page design systems with editable journal-specific cover and front-matter text and custom colours.
+- Added online reference lookup through Crossref and OpenAlex, with Google Books for books, and editor-approved MLA 9 formatting.
+- Fixed book body paragraphs beside floating pictures so they follow the selected justification setting.
+
 ## 0.8.0
 
 - Prevent stretched spacing in book chapter paragraphs that wrap around floating pictures.
@@ -72,4 +78,4 @@
 
 ## Earlier releases
 
-See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.8.0.
+See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.9.0.

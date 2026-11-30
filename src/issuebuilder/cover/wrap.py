@@ -29,6 +29,7 @@ from ..pdfops.stamp import SANS, SANS_BOLD, SERIF, printable, register_fonts
 from ..settings.defaults import PAPER_SIZES_MM, PhysicalSettings
 from ..settings.load_save import IssueFolder, JournalFolder
 from ..settings.models import IssueSettings, JournalSettings
+from ..settings.designs import cover_colors, palette
 from .spine import WrapSize, fits_on_sheet, wrap_size
 from .logo import add_logo
 
@@ -351,6 +352,17 @@ def _cover_band(width_mm: float, height_mm: float) -> bytes:
     return buffer.getvalue()
 
 
+def _cover_accent(width_mm: float, height_mm: float, color: str) -> bytes:
+    """A thin journal-theme rule used on both generated and image covers."""
+    buffer = io.BytesIO()
+    c = canvas.Canvas(buffer, pagesize=(_mm(width_mm), _mm(height_mm)))
+    c.setFillColor(HexColor(color))
+    c.rect(0, 0, _mm(width_mm), _mm(3), stroke=0, fill=1)
+    c.showPage()
+    c.save()
+    return buffer.getvalue()
+
+
 def _cover_text(journal: JournalSettings, issue: IssueSettings, layout, side: str):
     """Create a transparent, Unicode-capable text page using the existing Word renderer."""
     page = fm.Page(layout)
@@ -370,11 +382,12 @@ def _cover_text(journal: JournalSettings, issue: IssueSettings, layout, side: st
             "email": journal.email,
             "print_issn": f"Print ISSN {journal.print_issn}" if journal.print_issn else "",
             "online_issn": f"Online ISSN {journal.e_issn}" if journal.e_issn else "",
+            "tagline": journal.cover_tagline,
         }
         positions = issue.cover.detail_positions
         for position in ("top", "bottom"):
             keys = [key for key, value in values.items()
-                    if value and positions.get(key, "hide") == position]
+                    if value and positions.get(key, "top" if key == "tagline" else "hide") == position]
             if not keys:
                 continue
             rows = []
@@ -430,10 +443,15 @@ def _cover_text(journal: JournalSettings, issue: IssueSettings, layout, side: st
             page.para(issue.title, size=layout.subtitle_pt + 2, italic=True, after=8, colour=white_text)
         page.para(f"Volume {issue.volume}  •  Issue {issue.number}  •  {issue.month} {issue.year}",
                   size=layout.body_pt + 1, after=5, colour=white_text)
-        if journal.aims_scope:
-            page.para("Aims and Scope", size=layout.abstract_pt, bold=True,
+        if journal.cover_tagline:
+            page.para(journal.cover_tagline, size=layout.abstract_pt, italic=True, after=8,
+                      colour=white_text)
+        back_heading = "About this journal" if journal.back_cover_text else "Aims and Scope"
+        back_text = journal.back_cover_text or journal.aims_scope
+        if back_text:
+            page.para(back_heading, size=layout.abstract_pt, bold=True,
                       before=5, after=2, colour=white_text, align=align)
-            page.para(journal.aims_scope, size=layout.abstract_pt - 1, after=5, colour=white_text, align=align)
+            page.para(back_text, size=layout.abstract_pt - 1, after=5, colour=white_text, align=align)
         issn = "   ".join(x for x in (f"Print ISSN {journal.print_issn}" if journal.print_issn else "",
                                        f"Online ISSN {journal.e_issn}" if journal.e_issn else "") if x)
         if issn:
@@ -457,6 +475,7 @@ def cover_pages(journal_folder: JournalFolder, issue_folder: IssueFolder, journa
     folder.mkdir(parents=True, exist_ok=True)
     text_pages = fm.render({"front_text": _cover_text(journal, issue, layout, "front"),
                             "back_text": _cover_text(journal, issue, layout, "back")}, folder)
+    front_color, back_color = cover_colors(journal, issue.cover)
 
     def build(side: str) -> Path:
         image_name = getattr(issue.cover, f"{side}_image")
@@ -465,10 +484,12 @@ def cover_pages(journal_folder: JournalFolder, issue_folder: IssueFolder, journa
             background = image_page(picture, folder / f".{side}_background.pdf", width, height)
         else:
             background = _design_background(folder / f".{side}_background.pdf", width, height,
-                                            getattr(issue.cover, f"{side}_background"),
+                                            front_color if side == "front" else back_color,
                                             getattr(issue.cover, f"{side}_pattern"))
         target = folder / f"{side}.pdf"
-        compose.overlay_page(background, [Layer(_cover_band(width, height)),
+        _primary, accent, _pale = palette(journal)
+        accent_layer = _cover_accent(width, height, accent)
+        compose.overlay_page(background, [Layer(accent_layer), Layer(_cover_band(width, height)),
                                            Layer(text_pages[f"{side}_text"])], target)
         if side == "front" and issue.cover.logo_image:
             add_logo(target, issue_folder.assets / issue.cover.logo_image, folder / ".front_logo.pdf",

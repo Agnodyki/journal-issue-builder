@@ -4,7 +4,7 @@ Offline desktop program (Windows and Ubuntu) that assembles a journal issue from
 articles in DOC, DOCX, ODT and PDF: an electronic issue PDF, per-article PDFs, print files for
 stapled (saddle-stitch) or glued binding, covers with spine, and single-article offprints.
 
-Version: 0.8.0. Licence: AGPL-3.0. See [CHANGELOG.md](CHANGELOG.md) for release notes and [BLUEPRINT.md](BLUEPRINT.md) for the
+Version: 0.9.0. Licence: AGPL-3.0. See [CHANGELOG.md](CHANGELOG.md) for release notes and [BLUEPRINT.md](BLUEPRINT.md) for the
 module status, implementation choices, and outstanding sample/printer validation.
 
 ## Requirements
@@ -56,10 +56,17 @@ Page numbers, running headers and the first-page citation line are drawn with Re
 over the pages with pikepdf, so they look the same on Word-built and PDF articles. Review supports
 editing, merging and splitting Word blocks; corrections are recorded in each article's JSON file.
 Inside-front and inside-back pages can carry journal notes or advertisements.
+The review screen can look up references in Crossref and Google Books, use OpenAlex when Crossref has no close match,
+show candidate metadata, and apply editor-approved MLA 9
+Works Cited formatting. Unmatched items remain unchanged unless the editor edits them; online lookup requires internet access.
+
 The layout editor prevents mouse-wheel changes to point sizes and dropdowns, includes live page previews
 and a saved-defaults action. Cover settings include logo placement, additional patterns, and a live front-cover preview;
 the main window fits the available screen, remains resizable, and has explicit minimize, maximize
 and restore controls.
+Journal settings include five selectable page design systems, editable journal-level cover and front-matter text,
+and custom primary/accent colours. The selected design is reflected in generated covers and in title, imprint,
+editorial board and contents pages; the layout preview includes front and back covers.
 
 ## Data on disk
 

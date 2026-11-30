@@ -16,6 +16,7 @@ from ...cover.spine import fits_on_sheet, wrap_size
 from ...cover.logo import TOP_LOGO_MAX_HEIGHT, TOP_LOGO_TOP_INSET
 from ...cover.wrap import physical
 from ...settings.models import GLUE, STAPLE, PrintSettings
+from ...settings.designs import cover_colors, palette
 from ..common import AppState, combo, info, int_spin, note, set_combo, spin
 
 PATTERN_LABELS = {
@@ -422,6 +423,9 @@ class CoverPrintScreen(QWidget):
         if issue is None:
             return
         s = issue.load()
+        journal = self.state.journal.load_journal() if self.state.journal else None
+        self._theme_front_color, self._theme_back_color = (
+            cover_colors(journal, s.cover) if journal else (s.cover.front_background, s.cover.back_background))
         self.front.set_design(issue.assets / s.cover.front_image if s.cover.front_image else None,
                               s.cover.front_background, s.cover.front_pattern)
         self.back.set_design(issue.assets / s.cover.back_image if s.cover.back_image else None,
@@ -547,9 +551,9 @@ class CoverPrintScreen(QWidget):
         back_rect = (margin, margin, side_px, height - 2 * margin)
         spine_rect = (margin + side_px, margin, spine_px, height - 2 * margin)
         front_rect = (margin + side_px + spine_px, margin, side_px, height - 2 * margin)
-        painter.fillRect(*back_rect, QColor(self.back.background))
+        painter.fillRect(*back_rect, QColor(getattr(self, "_theme_back_color", self.back.background)))
         painter.fillRect(*spine_rect, QColor("#e2e8f0"))
-        painter.fillRect(*front_rect, QColor(self.front.background))
+        painter.fillRect(*front_rect, QColor(getattr(self, "_theme_front_color", self.front.background)))
         painter.setPen(QPen(QColor("#94a3b8"), 1))
         painter.drawRect(*back_rect)
         painter.drawRect(*spine_rect)
@@ -608,9 +612,10 @@ class CoverPrintScreen(QWidget):
             return
         settings = issue_folder.load()
         journal = journal_folder.load_journal()
+        front_color, _back_color = cover_colors(journal, settings.cover)
         width, height = self.live_cover_preview.width(), self.live_cover_preview.height()
         page = QPixmap(width, height)
-        page.fill(QColor(self.front.background))
+        page.fill(QColor(front_color))
         painter = QPainter(page)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         cover_image = issue_folder.assets / settings.cover.front_image if settings.cover.front_image else None
@@ -621,6 +626,9 @@ class CoverPrintScreen(QWidget):
         else:
             self._paint_preview_pattern(painter, width, height, self.front.pattern.currentData())
         painter.fillRect(0, int(height * .14), width, int(height * .76), QColor(0, 0, 0, 135))
+        _primary, accent, _pale = palette(journal)
+        painter.fillRect(0, height - max(3, int(height * .01)), width,
+                         max(3, int(height * .01)), QColor(accent))
 
         logo_path = issue_folder.assets / settings.cover.logo_image if settings.cover.logo_image else None
         if logo_path is not None and logo_path.is_file():
@@ -647,6 +655,7 @@ class CoverPrintScreen(QWidget):
         details = {
             "journal_name": journal.title,
             "issue_name": settings.title.strip(),
+            "tagline": journal.cover_tagline,
             "volume": f"Volume {settings.volume}",
             "issue_number": f"Issue {settings.number}",
             "month": settings.month,
@@ -662,7 +671,8 @@ class CoverPrintScreen(QWidget):
         logo_position = self.logo_position.currentData()
         painter.setPen(QColor("white"))
         for position, y_fraction in (("top", .06), ("bottom", .68)):
-            keys = [key for key, value in details.items() if value and positions.get(key) == position]
+            keys = [key for key, value in details.items()
+                    if value and positions.get(key, "top" if key == "tagline" else "hide") == position]
             rows = []
             issue_keys = [key for key in ("volume", "issue_number", "month", "year") if key in keys]
             if self.issue_details_one_line.isChecked() and issue_keys:

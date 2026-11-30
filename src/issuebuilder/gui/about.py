@@ -6,6 +6,10 @@ from .. import __version__
 
 
 RELEASES = [
+    ("0.9.0", "Journal page designs and reference checking",
+     "Added selectable journal page designs with editable cover and front-matter content. Added online reference lookup "
+     "through Crossref and OpenAlex, Google Books for books, and editor-approved MLA 9 formatting. Fixed justification "
+     "for book paragraphs that wrap beside floating pictures."),
     ("0.8.0", "Book chapter image and callout alignment",
      "Prevented stretched spacing beside floating pictures in book chapters. Preserved callout paragraph padding and alignment, "
      "kept rounded borders and QR images together when resizing, and scaled floating-object positions to the available page area."),

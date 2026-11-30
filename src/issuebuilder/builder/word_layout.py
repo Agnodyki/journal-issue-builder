@@ -550,8 +550,48 @@ def apply_reviewed_blocks(document, article: Article) -> Article:
         updated = copy(block)
         updated.i = index
         updated.source_indices = [index]
+        if updated.label == "references" and updated.reference_style == "mla9":
+            _format_reference_italics(paragraph, updated.text.replace("\n\n", "\n"), updated.italic_terms)
         rebuilt.blocks.append(updated)
     return rebuilt
+
+
+def _format_reference_italics(paragraph, text: str, italic_terms: list[str]) -> None:
+    """Write a reference paragraph and italicize its MLA title/container terms."""
+    paragraph.clear()
+    matches = []
+    for term in italic_terms:
+        if not term:
+            continue
+        start = text.find(term)
+        if start >= 0 and not any(start < end and start + len(term) > begin for begin, end, _ in matches):
+            matches.append((start, start + len(term), term))
+    matches.sort()
+    cursor = 0
+    for start, end, term in matches:
+        if start > cursor:
+            paragraph.add_run(text[cursor:start])
+        run = paragraph.add_run(text[start:end])
+        run.italic = True
+        cursor = end
+    if cursor < len(text):
+        paragraph.add_run(text[cursor:])
+
+
+def apply_reference_edits(document, article: Article) -> None:
+    """Apply approved MLA text even when original article typography is retained."""
+    original = list(document.paragraphs)
+    for block in article.blocks:
+        if block.label != "references" or block.reference_style != "mla9":
+            continue
+        indices = block.source_indices or [block.i]
+        valid = [index for index in indices if 0 <= index < len(original)]
+        if not valid:
+            continue
+        text = block.text.replace("\n\n", "\n")
+        paragraph = original[valid[0]]
+        paragraph.text = text
+        _format_reference_italics(paragraph, text, block.italic_terms)
 
 
 def align_body_paragraphs(document, article: Article, layout: LayoutSettings) -> None:
@@ -591,6 +631,7 @@ def prepare_word(source: Path, target: Path, article: Article, layout: LayoutSet
             source_scale = min(1.0, target_width / source_width, target_height / source_height)
     setup_pages(document, layout)
     fit_images_and_tables(document, layout, source_scale)
+    apply_reference_edits(document, article)
     if article.mode == MODE_JOURNAL or layout.enforce_journal_typography:
         restyle(document, apply_reviewed_blocks(document, article), layout)
     else:

@@ -5,12 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtWidgets import (QColorDialog, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QScrollArea, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
 from ...settings.models import GLUE, STAPLE, BoardMember, JournalSettings
+from ...settings.designs import DESIGNS
 from ..common import AppState, ask, combo, heading, info, note
 
 
@@ -21,6 +22,11 @@ class JournalScreen(QWidget):
         self.loaded_title = ""
         self.fields: dict[str, QLineEdit] = {}
         self.texts: dict[str, QPlainTextEdit] = {}
+        self.template = combo([(key, values[0]) for key, values in DESIGNS.items()], "classic")
+        self.primary_color = QLineEdit()
+        self.accent_color = QLineEdit()
+        self.primary_color.setMaxLength(7)
+        self.accent_color.setMaxLength(7)
 
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
@@ -83,6 +89,23 @@ class JournalScreen(QWidget):
             self.texts[key].setFixedHeight(64)
             form.addRow(label, self.texts[key])
 
+        form.addRow(heading("Journal page design"))
+        form.addRow("Template", self.template)
+        form.addRow("Primary color", self._color_row(self.primary_color, "Primary"))
+        form.addRow("Accent color", self._color_row(self.accent_color, "Accent"))
+        form.addRow(note("Choose a page design for this journal, then edit its cover text and headings below. "
+                         "The selected design is used in generated covers, title, copyright, editorial board and contents pages."))
+        for key, label, height in (("cover_tagline", "Front cover tagline", 54),
+                                   ("back_cover_text", "Back cover message", 80),
+                                   ("contents_heading", "Contents page heading", 32),
+                                   ("editorial_heading", "Editorial board heading", 32)):
+            self.texts[key] = QPlainTextEdit()
+            self.texts[key].setFixedHeight(height)
+            form.addRow(label, self.texts[key])
+        self.template.currentIndexChanged.connect(self.apply_template_palette)
+        self.primary_color.textChanged.connect(lambda value: self._paint_color(self.primary_color, value))
+        self.accent_color.textChanged.connect(lambda value: self._paint_color(self.accent_color, value))
+
         form.addRow(heading("Defaults for new issues"))
         self.page_size = combo([("A5", "A5 (148 × 210 mm)"), ("A4", "A4 (210 × 297 mm)")])
         self.binding = combo([(STAPLE, "Staples (saddle stitch)"), (GLUE, "Glue binding (professional)")])
@@ -115,6 +138,31 @@ class JournalScreen(QWidget):
 
     # ------------------------------------------------------------------ load / save
 
+    def _color_row(self, field: QLineEdit, label: str) -> QWidget:
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        button = QPushButton("Choose…")
+        button.clicked.connect(lambda: self.choose_color(field, label))
+        layout.addWidget(field, 1)
+        layout.addWidget(button)
+        return row
+
+    @staticmethod
+    def _paint_color(field: QLineEdit, value: str) -> None:
+        if QColor(value).isValid():
+            field.setStyleSheet(f"QLineEdit {{ background-color: {value}; }}")
+
+    def choose_color(self, field: QLineEdit, label: str) -> None:
+        color = QColorDialog.getColor(QColor(field.text()), self, f"Choose {label.lower()} color")
+        if color.isValid():
+            field.setText(color.name().upper())
+
+    def apply_template_palette(self, *_args) -> None:
+        values = DESIGNS.get(self.template.currentData(), DESIGNS["classic"])
+        self.primary_color.setText(values[1])
+        self.accent_color.setText(values[2])
+
     def load(self) -> None:
         if self.state.journal is None:
             return
@@ -135,6 +183,9 @@ class JournalScreen(QWidget):
 
         set_combo(self.page_size, j.default_page_size)
         set_combo(self.binding, j.default_binding)
+        set_combo(self.template, j.design_template)
+        self.primary_color.setText(j.design_primary_color)
+        self.accent_color.setText(j.design_accent_color)
         self.show_logo(j)
         self.folder_label.setText(f"Journal folder: {self.state.journal.root}")
 
@@ -156,6 +207,9 @@ class JournalScreen(QWidget):
         j.board = members
         j.default_page_size = self.page_size.currentData()
         j.default_binding = self.binding.currentData()
+        j.design_template = self.template.currentData()
+        j.design_primary_color = self.primary_color.text().strip()
+        j.design_accent_color = self.accent_color.text().strip()
         return j
 
     def save(self) -> None:
