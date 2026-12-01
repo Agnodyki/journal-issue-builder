@@ -24,6 +24,7 @@ from .screens.layout import LayoutScreen
 from .screens.offprints import OffprintsScreen
 from .screens.past_issues import PastIssuesScreen
 from .screens.review import ReviewScreen
+from .screens.template import TemplateScreen
 
 APP_NAME = "Journal Issue Builder"
 
@@ -143,6 +144,8 @@ class MainWindow(QMainWindow):
         ]
         for title, screen in self.screens:
             self.tabs.addTab(screen, title)
+        self.template_screen = TemplateScreen(self.state)
+        self.tabs.insertTab(1, self.template_screen, "Template")
         self.setCentralWidget(self.tabs)
         self.statusBar().showMessage("Ready")
         self.statusBar().setSizeGripEnabled(True)
@@ -250,7 +253,7 @@ class MainWindow(QMainWindow):
 
     def open_past_issue(self, issue) -> None:
         self.state.open_issue(issue)
-        self.tabs.setCurrentIndex(1)
+        self.tabs.setCurrentIndex(self.tabs.indexOf(self.screens[1][1]))
 
     def new_issue(self) -> None:
         journal = self.state.journal
@@ -269,7 +272,7 @@ class MainWindow(QMainWindow):
                 error(self, "New issue", str(problem))
                 return
             self.state.open_issue(issue)
-            self.tabs.setCurrentIndex(1)
+            self.tabs.setCurrentIndex(self.tabs.indexOf(self.screens[1][1]))
 
     def new_journal(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Choose an empty folder for the new journal")

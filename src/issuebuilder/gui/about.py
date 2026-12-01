@@ -6,6 +6,10 @@ from .. import __version__
 
 
 RELEASES = [
+    ("0.9.3", "Template design and linked review previews",
+     "Added a separate Template tab with live previews of journal page types and editable design, journal, issue and layout settings. "
+     "Linked selected Review blocks to their page previews and refreshed previews after edits. Improved PDF text reconstruction "
+     "to preserve continuous paragraphs and page reading order."),
     ("0.9.2", "Searchable PDF paragraph reconstruction",
      "Keeps loosely spaced source lines together as paragraphs during PDF extraction so text flows and justifies correctly after journal styling."),
     ("0.9.1", "Reference row saving and book alignment fix",

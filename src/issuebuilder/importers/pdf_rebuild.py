@@ -40,7 +40,7 @@ def extract_layout_pdf(source: Path, target: Path) -> tuple[list[str], list[str]
     for line in lines:
         height = page_sizes[line.page][1]
         normalized = re.sub(r"\s+", " ", line.text).strip().casefold()
-        if normalized and (line.top < 42 or line.bottom > height - 36):
+        if normalized and (line.top < 42 or line.bottom > height - 90):
             repeated_edges[normalized] += 1
 
     pages: list[list] = [[] for _ in page_sizes]
@@ -49,10 +49,16 @@ def extract_layout_pdf(source: Path, target: Path) -> tuple[list[str], list[str]
         normalized = re.sub(r"\s+", " ", line.text).strip().casefold()
         if not normalized:
             continue
-        if line.top < 42 or line.bottom > height - 36:
-            if repeated_edges[normalized] >= 2 or (line.bottom > height - 36 and normalized.isdigit()):
+        if line.top < 42 or line.bottom > height - 90:
+            if repeated_edges[normalized] >= 2 or (line.bottom > height - 90 and normalized.isdigit()):
                 continue
         pages[line.page].append(line)
+
+    # PDF text objects are not always stored in reading order. Scanned/OCR'd
+    # pages commonly put the footer number before the body in the content
+    # stream, which can glue the page number to the next page's first line.
+    for page_lines in pages:
+        page_lines.sort(key=lambda line: (line.top, line.x0))
 
     text_sizes = [line.size for page in pages for line in page if line.text.strip()]
     base_size = statistics.median(text_sizes) if text_sizes else 11.0
@@ -84,7 +90,12 @@ def extract_layout_pdf(source: Path, target: Path) -> tuple[list[str], list[str]
                 # Many searchable PDFs use loose leading (for example 20 pt
                 # baselines with 12 pt text). Treat that as line spacing, not
                 # a new paragraph, while still splitting at paragraph gaps.
-                if gap > max(8.0, base_size * 0.75) or size_change:
+                # Compare the whitespace below a line, not its baseline step:
+                # normal leading often leaves 8–10 pt below 12 pt text. A
+                # lower threshold splits every OCR line into its own Word
+                # paragraph, which then introduces paragraph spacing on every
+                # line. Actual paragraph gaps are usually substantially larger.
+                if gap > max(12.0, base_size * 1.25) or size_change:
                     groups.append(current)
                     current = []
             current.append(line)

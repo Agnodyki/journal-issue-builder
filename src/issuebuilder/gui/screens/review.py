@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import io
 import re
+import unicodedata
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QPixmap, QShortcut
+from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QPushButton, QPlainTextEdit, QScrollArea, QSplitter,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -52,6 +53,8 @@ class ReviewScreen(QWidget):
         self.preview_timer.setInterval(600)
         self.preview_timer.timeout.connect(self.update_preview)
         self._preview_page_pixmaps: list[tuple[QLabel, QPixmap]] = []
+        self._preview_highlights: dict[int, list[tuple[int, float, float, float, float]]] = {}
+        self._selected_preview_rows: set[int] = set()
 
         self.picker = ClickOnlyComboBox()
         self.picker.currentIndexChanged.connect(self.pick)
@@ -104,6 +107,7 @@ class ReviewScreen(QWidget):
         self.table.setWordWrap(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.itemSelectionChanged.connect(self.preview_selection_changed)
 
         self.quick = combo([(l, LABEL_NAMES[l]) for l in LABELS])
         self.uncertain = QLabel("")
@@ -152,7 +156,7 @@ class ReviewScreen(QWidget):
 
         self.preview_button = QPushButton("Update preview")
         self.preview_button.clicked.connect(self.update_preview)
-        self.preview_info = note("The preview shows the article as it will be laid out.")
+        self.preview_info = note("Select a block to highlight it in the preview. Edits refresh the preview automatically.")
         self.pages = QVBoxLayout()
         pages_widget = QWidget()
         pages_widget.setLayout(self.pages)
@@ -542,6 +546,8 @@ class ReviewScreen(QWidget):
             if widget is not None:
                 widget.deleteLater()
         self._preview_page_pixmaps.clear()
+        self._preview_highlights.clear()
+        self._selected_preview_rows.clear()
 
     def update_preview(self) -> None:
         if self.article is None or self.state.issue is None:
@@ -557,7 +563,9 @@ class ReviewScreen(QWidget):
             problems = build_articles(issue, [article], settings.layout, progress)
             if problems:
                 raise RuntimeError("\n".join(problems))
-            return render_pages(article_pdf_path(issue, article_id), width_px=preview_width)
+            pdf_path = article_pdf_path(issue, article_id)
+            return (render_pages(pdf_path, width_px=preview_width),
+                    locate_block_regions(pdf_path, article.blocks))
 
         self.preview_button.setEnabled(False)
         self.preview_info.setText("Laying out the article…")
@@ -571,9 +579,11 @@ class ReviewScreen(QWidget):
         self.preview_info.setText("The preview could not be made.")
         error(self, "Preview", text)
 
-    def show_pages(self, images: list[bytes]) -> None:
+    def show_pages(self, result) -> None:
+        images, highlights = result
         self.preview_button.setEnabled(True)
         self.clear_preview()
+        self._preview_highlights = highlights
         self.preview_info.setText(f"Preview updated: {len(images)} page(s).")
         for n, data in enumerate(images, 1):
             pixmap = QPixmap()
@@ -588,13 +598,38 @@ class ReviewScreen(QWidget):
             self.pages.addWidget(caption)
         self.pages.addStretch()
         self._resize_preview_pages()
+        self.preview_selection_changed()
+
+    def preview_selection_changed(self) -> None:
+        self._selected_preview_rows = {index.row() for index in self.table.selectionModel().selectedRows()}
+        if self._selected_preview_rows and not self._preview_page_pixmaps:
+            if self.worker is None or not self.worker.isRunning():
+                self.update_preview()
+            return
+        self._resize_preview_pages()
+        selected_pages = sorted({page for row in self._selected_preview_rows
+                                 for page, *_rect in self._preview_highlights.get(row, [])})
+        if selected_pages and selected_pages[0] < len(self._preview_page_pixmaps):
+            label = self._preview_page_pixmaps[selected_pages[0]][0]
+            self.preview_scroll.ensureWidgetVisible(label, 0, 12)
 
     def _resize_preview_pages(self) -> None:
         if not self._preview_page_pixmaps:
             return
         width = max(180, self.preview_scroll.viewport().width() - 36)
-        for label, source in self._preview_page_pixmaps:
-            label.setPixmap(source.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation))
+        for page_index, (label, source) in enumerate(self._preview_page_pixmaps):
+            painted = source.copy()
+            painter = QPainter(painted)
+            painter.setPen(QPen(QColor(210, 112, 0, 220), 2))
+            painter.setBrush(QColor(255, 213, 79, 95))
+            for row in self._selected_preview_rows:
+                for page, x0, top, x1, bottom in self._preview_highlights.get(row, []):
+                    if page == page_index:
+                        painter.drawRect(QRectF(x0 * source.width(), top * source.height(),
+                                               max(1, (x1 - x0) * source.width()),
+                                               max(1, (bottom - top) * source.height())))
+            painter.end()
+            label.setPixmap(painted.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation))
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -618,3 +653,93 @@ def render_pages(pdf_path, max_pages: int = 40, width_px: int = 420) -> list[byt
     finally:
         pdf.close()
     return images
+
+
+def locate_block_regions(pdf_path, blocks) -> dict[int, list[tuple[int, float, float, float, float]]]:
+    """Map reviewed block text to normalized rectangles in the laid-out PDF."""
+    import pdfplumber
+
+    def tokens(text: str) -> list[str]:
+        normalized = unicodedata.normalize("NFKC", text).casefold()
+        return re.findall(r"\w+", normalized)
+
+    def find_phrase(page_text: str, phrase: str) -> int:
+        match = re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", page_text)
+        return match.start() if match else -1
+
+    regions: dict[int, list[tuple[int, float, float, float, float]]] = {}
+    with pdfplumber.open(pdf_path) as pdf:
+        page_data = []
+        for page in pdf.pages:
+            words = page.extract_words()
+            entries = []
+            for word in words:
+                for token in tokens(word["text"]):
+                    entries.append((token, word))
+            page_text = " ".join(token for token, _word in entries)
+            page_data.append((page, entries, page_text))
+
+        for row, block in enumerate(blocks):
+            target_tokens = tokens(block.text)
+            if not target_tokens:
+                continue
+            full_phrase = " ".join(target_tokens)
+            hits: list[tuple[int, list[dict]]] = []
+            for page_index, (_page, entries, page_text) in enumerate(page_data):
+                start = find_phrase(page_text, full_phrase)
+                if start >= 0:
+                    finish = start + len(full_phrase)
+                    token_spans = []
+                    cursor = 0
+                    for token, word in entries:
+                        token_end = cursor + len(token)
+                        if token_end > start and cursor < finish:
+                            token_spans.append(word)
+                        cursor = token_end + 1
+                    hits.append((page_index, token_spans))
+
+            # A changed quote, ligature or OCR token can prevent an exact full
+            # match. In that case locate several distinctive chunks so the
+            # selected paragraph still has a useful visual cue.
+            if not hits:
+                chunk_size = min(8, len(target_tokens))
+                stride = max(1, chunk_size - 2)
+                for page_index, (_page, entries, page_text) in enumerate(page_data):
+                    page_words: list[dict] = []
+                    matched_tokens = 0
+                    for offset in range(0, len(target_tokens), stride):
+                        chunk = target_tokens[offset:offset + chunk_size]
+                        if len(chunk) < min(4, chunk_size):
+                            continue
+                        start = find_phrase(page_text, " ".join(chunk))
+                        if start < 0:
+                            continue
+                        finish = start + len(" ".join(chunk))
+                        cursor = 0
+                        for token, word in entries:
+                            token_end = cursor + len(token)
+                            if token_end > start and cursor < finish:
+                                page_words.append(word)
+                                matched_tokens += 1
+                            cursor = token_end + 1
+                    if matched_tokens >= min(4, len(target_tokens)):
+                        hits.append((page_index, page_words))
+
+            for page_index, matched_words in hits:
+                page = page_data[page_index][0]
+                # Combine matched words on the same text line into one band.
+                lines: list[list[dict]] = []
+                for word in sorted(matched_words, key=lambda item: (item["top"], item["x0"])):
+                    if lines and abs(word["top"] - lines[-1][0]["top"]) <= 2.5:
+                        lines[-1].append(word)
+                    else:
+                        lines.append([word])
+                for line in lines:
+                    regions.setdefault(row, []).append((
+                        page_index,
+                        min(word["x0"] for word in line) / page.width,
+                        min(word["top"] for word in line) / page.height,
+                        max(word["x1"] for word in line) / page.width,
+                        max(word["bottom"] for word in line) / page.height,
+                    ))
+    return regions

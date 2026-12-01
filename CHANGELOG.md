@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.3
+
+- Added a separate Template tab with a live preview of journal covers, front matter, article pages and other issue pages, plus editable journal, issue and layout settings.
+- Highlight the selected Review block in the page preview, scroll to its page, and refresh the preview after block edits.
+- Improve PDF-to-Word paragraph reconstruction by grouping ordinary line spacing, restoring page reading order and removing footer page numbers.
+
 ## 0.9.2
 
 - Keep loosely spaced lines from searchable PDFs together as paragraphs during extraction, preserving paragraph flow and justification when journal styling is applied.
@@ -87,4 +93,4 @@
 
 ## Earlier releases
 
-See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.9.1.
+See the **Version history** tab under Help → About for release summaries from 0.1.0 through 0.9.3.
